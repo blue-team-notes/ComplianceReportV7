@@ -1,0 +1,25 @@
+Computer	SMB Port Open	SMB1 with dialect NT LM 0.12	SMB1 Sign Required	SMB2 with dialect 0x0202	SMB2 with dialect 0x0210	SMB3 with dialect 0x0300	SMB3 with dialect 0x0302	SMB3 with dialect 0x0311	SMB2 and SMB3 message Signature Required
+srvdc14.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+scanvisiosrvt.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvedicom.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+SRVRRHH02.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvbt01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvndes01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvsusn.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+srvgrase06.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+srvdc06.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+scanvisiosrv.salvadorescoda.com	Yes	Yes	No	Yes	Yes	Yes	Yes	Yes	No
+srvpb01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvdc11.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+srvnps01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvocr01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvbtbridge01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvscc01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvjmpbx01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+srvcards01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+srvsql01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvmerca01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvdocr01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+vmtest01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+srvnube01.salvadorescoda.com	Yes	No	No	Yes	Yes	Yes	Yes	Yes	No
+se-dcsilo-dc1.salvadorescoda.com	No	No	No	No	No	No	No	No	No

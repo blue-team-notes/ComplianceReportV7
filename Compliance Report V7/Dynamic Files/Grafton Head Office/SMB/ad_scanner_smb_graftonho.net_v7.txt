@@ -1,0 +1,16 @@
+Computer	SMB Port Open	SMB1 with dialect NT LM 0.12	SMB1 Sign Required	SMB2 with dialect 0x0202	SMB2 with dialect 0x0210	SMB3 with dialect 0x0300	SMB3 with dialect 0x0302	SMB3 with dialect 0x0311	SMB2 and SMB3 message Signature Required
+ho-ne-dc1.graftonho.net	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+ho-ne-dc2.graftonho.net	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+ho-dcsilo-dc1.graftonho.net	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+GRAFHO-A-MGMT01.graftonho.net	Yes	No	No	Yes	Yes	Yes	Yes	Yes	Yes
+ho-ne-adapp1.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-ne-adapp2.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-ne-btjp1.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-ne-scc2.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-ne-cie1.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-ne-adaudit1.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-ne-makodata.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-az-prnt1.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-az-fstg1.graftonho.net	No	No	No	No	No	No	No	No	No
+GRAFHO-A-PROP01.graftonho.net	No	No	No	No	No	No	No	No	No
+ho-az-file1.graftonho.net	No	No	No	No	No	No	No	No	No

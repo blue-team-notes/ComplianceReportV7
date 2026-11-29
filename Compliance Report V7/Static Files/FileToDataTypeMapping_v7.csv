@@ -1,0 +1,35 @@
+﻿Name,Data Supplied,Type
+Grafton_Computers.csv,Grafton Shared AD,Active Directory
+LeylandComputers.csv,Leyland AD,Active Directory
+Polvo_Computers.csv,Polvo AD,Active Directory
+IseroComputers.csv,Isero AD,Active Directory
+IKH_Computers.csv,IKH AD,Active Directory
+SE_Computers.csv,Salvador Escoda AD,Active Directory
+Grafton_DA.csv,Grafton Domain Admins,Domain Admins
+Polvo_DA.csv,Polvo Domain Admins,Domain Admins
+IseroDA.csv,Isero Domain Admins,Domain Admins
+IKH_DA.csv,IKH Domain Admins,Domain Admins
+SE_DA.csv,Salvador Escoda Domain Admins,Domain Admins
+LeylandDA.csv,Leyland Domain Admins,Domain Admins
+Exclusions.xlsx,List of endpoints excluded from certain categories of compliance,Other
+XDR Endpoint Details.csv,Cortex XDR,Other
+XDR_Approved_Versions.xlsx,Cortex XDR Versions Apporved (released in the last 3 months),Other
+InTune.csv,Intune Mobile Device Data,Other
+ad_scanner_smb_GMGB.graftonplc.net.txt,TG Lynes SMB Status,SMB
+ad_scanner_smb_gmni.graftonplc.net.txt,MacBlair SMB Status,SMB
+ad_scanner_smb_gmroi.graftonplc.net.txt,Chadwicks SMB Status,SMB
+ad_scanner_smb_grafman.graftonplc.net.txt,CPI SMB Status,SMB
+ad_scanner_smb_graftonho.graftonplc.net.txt,Grafton Head Office SMB Status,SMB
+ad_scanner_smb_graftonplc.net.txt,Group Shared Services SMB Status,SMB
+ad_scanner_smb_inhouse.graftonplc.net.txt,In-House SMB Status,SMB
+ad_scanner_smb_selco.graftonplc.net.txt,Selco SMB Status,SMB
+ad_scanner_smb_woodies.graftonplc.net.txt,Woodie's SMB Status,SMB
+users_grafman.graftonplc.net.csv,CPI Domain Users,Users
+users_GMGB.graftonplc.net.csv,TG Lynes Domain Users,Users
+users_gmroi.graftonplc.net.csv,Chadwicks Domain Users,Users
+users_graftonplc.net.csv,Graftonplc.net Top Level Domain Users,Users
+users_inhouse.graftonplc.net.csv,In House Domain Users,Users
+users_gmni.graftonplc.net.csv,Macblair Domain Users,Users
+users_selco.graftonplc.net.csv,Selco Domain Users,Users
+users_woodies.graftonplc.net.csv,Woodies Domain Users,Users
+IseroUsers.csv,Isero Domain Users,Users

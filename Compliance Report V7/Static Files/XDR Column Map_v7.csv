@@ -1,0 +1,77 @@
+﻿New Column Name,Original Column Name
+active_directory,Active Directory
+agent_license_type,Agent License Type
+agent_version,Agent Version
+android_id,Android ID
+architecture,Architecture
+assigned_extensions_policy,Assigned Extensions Policy
+assigned_prevention_policy,Assigned Prevention Policy
+auto_upgrade_status,Auto Upgrade Status
+backup_management,Backup Management
+bit_version,Bit Version
+cloud_id,Cloud ID
+cloud_info,Cloud Info
+cloud_license,Cloud License
+content_auto_update,Content Auto Update
+content_release_timestamp,Content Release Timestamp
+content_rollout_delay_days_,Content Rollout Delay (days)
+content_status,Content Status
+content_version,Content Version
+disabled_capabilities,Disabled Capabilities
+domain,Domain
+encryption_status,Encryption Status
+endpoint_alias,Endpoint Alias
+endpoint_id,Endpoint ID
+endpoint_isolated,Endpoint Isolated
+endpoint_name,Endpoint Name
+endpoint_status,Endpoint Status
+endpoint_type,Endpoint Type
+first_seen,First Seen
+golden_image_id,Golden Image ID
+group_names,Group Names
+host_insights,Host Insights
+install_date,Install Date
+installation_package,Installation Package
+installation_type,Installation Type
+ip_address,IP Address
+ipv6_address,IPv6 Address
+is_cloud_agent,Is Cloud Agent
+is_edr_enabled,Is EDR Enabled
+is_forensics_enabled,Is Forensics Enabled
+isolation_date,Isolation Date
+kernel_version,Kernel Version
+last_certificate_enforcement_fallback,Last Certificate Enforcement Fallback
+last_content_update_time,Last Content Update Time
+last_origin_ip,Last Origin IP
+last_origin_ipv6,Last Origin IPv6
+last_seen,Last Seen
+last_successful_scan,Last Successful Scan
+last_triage,Last Triage
+last_upgrade_failure_reason,Last Upgrade Failure Reason
+last_upgrade_source,Last Upgrade Source
+last_upgrade_status,Last Upgrade Status
+last_upgrade_status_time,Last Upgrade Status Time
+last_used_proxy,Last Used Proxy
+last_used_proxy_port,Last Used Proxy Port
+linux_operation_mode,Linux Operation Mode
+mac_address,Mac Address
+managed_device,Managed Device
+manual_protection_pause,Manual Protection Pause
+mobile_id,Mobile ID
+network_interface,Network Interface
+network_location,Network Location
+operating_system,Operating System
+operational_status,Operational Status
+operational_status_description,Operational Status Description
+os_version,OS Version
+platform,Platform
+product_name,Product Name
+proxy,Proxy
+scan_status,Scan Status
+supervised_device,Supervised Device
+supported_version,Supported Version
+system_uptime,System Uptime
+tags,Tags
+token_hash,Token Hash
+user,User
+version_type,Version Type

@@ -1,0 +1,8 @@
+# macOS
+.DS_Store
+
+# Power BI binary reports (not diffable, large)
+*.pbix
+
+# Installer package
+*.zip
