@@ -719,245 +719,737 @@ in
     #"Trimmed Text"
 
 // All_Computers
+// Refactored per zai_all_computers_improvement_proposal.txt (Sections 4-5).
+// Contract: one row per CleanName, same 66 output columns, same value
+// semantics - except the documented bug fixes from the proposal:
+//   F1: XDR endpoint type "Workstation" now maps to "Client" (the old
+//       WORKSTATION->Client replace never fired after Text.Proper).
+//   F2: " Macblair" leading-space typo fixed to "Macblair".
+//   F5: BU tag/domain/prefix matching is now case-insensitive.
+//   F6: Supported_OS is consistently text ("Supported"/"Unsupported"/
+//       "Unknown") - was mixed logical/text. DAX consumers must be updated.
+//   F7: missing Tenable agents yield null dates, not 1970-01-01.
+// No Power Query engine exists in the authoring environment: validate in
+// Power BI Desktop with the compare query in proposal Section 7 before
+// merging.
 let
-    Source = Table.Combine({AD_Computers, Traps_Computers, EntraJoined}),
-    #"Removed Columns" = Table.RemoveColumns(Source,{"Name", "DNSHostName", "OperatingSystem", "Enabled", "PasswordExpirationDate", "LastLogonDate", "Domain", "Business", "Tags", "Endpoint Name", "Endpoint Isolated", "Isolation Date", "Platform", "AD", "User", "Mac Address", "Network Interface", "OS Version", "Kernel Version", "Architecture", "Product Name", "Installation Type", "Golden Image ID", "OS Name", "IPv6 Address", "Status", "Traps Version", "Endpoint Type", "Last Seen", "Content Release Timestamp", "Last Content Update Time", "Content Status", "Assigned Prevention Policy", "Assigned Extensions Policy", "Group Names", "Content Version", "Is EDR Enabled", "Content Auto Update", "Content Rollout Delay (days)", "Proxy", "Last Used Proxy", "Operational Status Description", "Last Used Proxy Port", "Last Origin IP", "Last Origin IPv6", "Installation Package", "Endpoint ID", "Manual Protection Pause", "Install Date", "First Seen", "Scan Status", "Last Successful Scan", "Supported Version", "Mobile ID", "Encryption Status", "Operational Status", "Auto Upgrade Status", "Last Upgrade Status", "Last Upgrade Status Time", "Bit Version", "Android ID", "Supervised Device", "Is Cloud Agent", "Last Upgrade Failure Reason", "Last Upgrade Source", "Disabled Capabilities", "Network Location", "Agent License Type", "Cloud License", "Cloud ID", "Cloud Info", "Host Insights", "Last Triage", "Is Forensics Enabled", "Version Type", "Token Hash", "Linux Operation Mode", "Managed Device", "System Uptime", "Backup Management", "Last Certificate Enforcement Fallback", "IP Address", "CVE-2020-2049", "CVE-2020-2020", "CVE-2021-3041", "USBDeviceControl", "HostFirewall", "W10Build", "Windows10SupportDates.Version Details", "W10_Support_End", "Tag Length", "Device ID", "Device Enrollment Type", "Operating System", "Device Name", "Password"}),
-    #"Removed Blank Rows" = Table.SelectRows(#"Removed Columns", each not List.IsEmpty(List.RemoveMatchingItems(Record.FieldValues(_), {"", null}))),
-    #"Remove Duplicate Rows use CleanName" = Table.Distinct(#"Removed Blank Rows", {"CleanName"}),
-    #"Merge AD_Computers" = Table.NestedJoin(#"Remove Duplicate Rows use CleanName", {"CleanName"}, AD_Computers, {"CleanName"}, "AD_Computers", JoinKind.LeftOuter),
-    #"Expanded AD_Computers" = Table.ExpandTableColumn(#"Merge AD_Computers", "AD_Computers", {"OperatingSystem", "Enabled", "LastLogonDate", "Domain", "Business", "Password"}, {"AD_Computers.OperatingSystem", "AD_Computers.Enabled", "AD_Computers.LastLogonDate", "AD_Computers.Domain", "AD_Computers.Business", "AD_Computers.Password"}),
-    #"Merge XDR_Computers" = Table.NestedJoin(#"Expanded AD_Computers", {"CleanName"}, Traps_Computers, {"CleanName"}, "Traps_Computers", JoinKind.LeftOuter),
-    #"Expanded XDR_Computers" = Table.ExpandTableColumn(#"Merge XDR_Computers", "Traps_Computers", {"AD", "CVE-2020-2020", "CVE-2020-2049", "Domain", "Endpoint Type", "IP Address", "OS Name", "Status", "Tags", "Traps Version", "User", "W10_Support_End", "W10Build", "Windows10SupportDates.Version Details"}, {"Traps_Computers.AD", "Traps_Computers.CVE-2020-2020", "Traps_Computers.CVE-2020-2049", "Traps_Computers.Domain", "Traps_Computers.Endpoint Type", "Traps_Computers.IP Address", "Traps_Computers.OS Name", "Traps_Computers.Status", "Traps_Computers.Tags", "Traps_Computers.Traps Version", "Traps_Computers.User", "Traps_Computers.W10_Support_End", "Traps_Computers.W10Build", "Traps_Computers.Windows10SupportDates.Version Details"}),
-    #"Merged EntraJoined" = Table.NestedJoin(#"Expanded XDR_Computers", {"CleanName"}, EntraJoined, {"CleanName"}, "EntraJoined", JoinKind.LeftOuter),
-    #"Expanded EntraJoined" = Table.ExpandTableColumn(#"Merged EntraJoined", "EntraJoined", {"CleanName", "Device ID", "OS Version", "Device Enrollment Type", "Business", "Operating System", "Enabled", "Device Name", "PasswordExpirationDate", "LastLogonDate", "Password"}, {"EntraJoined.CleanName", "EntraJoined.Device ID", "EntraJoined.OS Version", "EntraJoined.Device Enrollment Type", "EntraJoined.Business", "EntraJoined.Operating System", "EntraJoined.Enabled", "EntraJoined.Device Name", "EntraJoined.PasswordExpirationDate", "EntraJoined.LastLogonDate", "EntraJoined.Password"}),
-    #"Merge Exclusions" = Table.NestedJoin(#"Expanded EntraJoined", {"CleanName"}, Exclusions, {"CleanName"}, "Exclusions", JoinKind.LeftOuter),
-    #"Expanded Exclusions" = Table.ExpandTableColumn(#"Merge Exclusions", "Exclusions", {"Comment", "Exclude from Illumio", "ExcludeLAPS", "ExcludeSnow", "ExcludeTraps"}, {"Exclusions.Comment", "Exclusions.Exclude from Illumio", "Exclusions.ExcludeLAPS", "Exclusions.ExcludeSnow", "Exclusions.ExcludeTraps"}),
-    #"Renamed Columns2" = Table.RenameColumns(#"Expanded Exclusions",{{"Exclusions.Exclude from Illumio", "Exclusions.ExcludeIllumio"}}),
-    #"Remove Duplicate Rows Use CleanName" = Table.Distinct(#"Renamed Columns2", {"CleanName"}),
-    #"Merge xdr_host_inventory" = Table.NestedJoin(#"Remove Duplicate Rows Use CleanName", {"CleanName"}, xdr_host_inventory, {"CleanName"}, "xdr_host_inventory", JoinKind.LeftOuter),
-    #"Expanded xdr_host_inventory" = Table.ExpandTableColumn(#"Merge xdr_host_inventory", "xdr_host_inventory", {"OS Caption"}, {"xdr_host_inventory.OS Caption"}),
-    #"Removed Duplicates1" = Table.Distinct(#"Expanded xdr_host_inventory", {"CleanName"}),
-    #"Allocate the device to a BU (AD)" = Table.AddColumn(#"Removed Duplicates1", "BU_AD", 
-/* allocate the device to a business based on the BU_AD column */ 
-each if [AD_Computers.Business] <> null then [AD_Computers.Business] else "None"),
-    #"Allocate the device to a BU using the input source" = Table.AddColumn(#"Allocate the device to a BU (AD)", "BU_ADSource", 
-/* use the input source files to identify the device's owning buisness if it cant be identified from the AD export source file */
-each if [BU_AD] <> "None" then [BU_AD] 
-else if [Source.Name] = "LeylandComputers.csv" then "Leyland SDM" 
-else if [Source.Name] = "IseroComputerStats.csv" then "Isero" 
-else if [Source.Name] = "Polvo_Computers.csv" then "Polvo" 
-else if [Source.Name] = "IKH_Computers.csv" then "IKH"
-else if [Source.Name] = "SE_Computers.csv" then "Salvador Escoda"
-else "None"),
-    #"Allocate the device to a BU usign the Entra business column" = Table.AddColumn(#"Allocate the device to a BU using the input source", "Entra_Business", 
-each if [BU_ADSource] <> "None" then [BU_ADSource]
-else if [EntraJoined.Business] = null then "None"
-else if [EntraJoined.Business] = "Chadwicks" then "Chadwicks"
-else if [EntraJoined.Business] = "CPI" then "CPI"
-else if [EntraJoined.Business] = "Head Office" then "Grafton Head Office"
-else if [EntraJoined.Business] = "IKH" then "IKH"
-else if [EntraJoined.Business] = "Isero" then "Isero"
-else if [EntraJoined.Business] = "Leyland SDM" then "Leyland SDM"
-else if [EntraJoined.Business] = "Macblair" then "Macblair"
-else if [EntraJoined.Business] = "Polvo" then "Polvo"
-else if [EntraJoined.Business] = "MFP" then "MFP"
-else if [EntraJoined.Business] = "Selco" then "Selco"
-else if [EntraJoined.Business] = "TG Lynes" then "TG Lynes"
-else if [EntraJoined.Business] = "Woodies" then "Woodies"
-else "None"),
-    #"Allocate the device to a BU using the XDR Tags" = Table.AddColumn(#"Allocate the device to a BU usign the Entra business column", "BU_XDR_Tags", 
-each if [Entra_Business] <> "None" then [Entra_Business] 
-else if [Traps_Computers.Tags] = null then "None"
-else if Text.Contains([Traps_Computers.Tags], "Chadwicks", Comparer.OrdinalIgnoreCase) then "Chadwicks" 
-else if Text.Contains([Traps_Computers.Tags], "CPI",Comparer.OrdinalIgnoreCase) then "CPI" 
-else if Text.Contains([Traps_Computers.Tags], "Leyland",Comparer.OrdinalIgnoreCase) then "Leyland SDM" 
-else if Text.Contains([Traps_Computers.Tags], "GRAFHO",Comparer.OrdinalIgnoreCase) then "Grafton Head Office" 
-else if Text.Contains([Traps_Computers.Tags], "Woodies",Comparer.OrdinalIgnoreCase) then "Woodies" 
-else if Text.Contains([Traps_Computers.Tags], "Isero",Comparer.OrdinalIgnoreCase) then "Isero" 
-else if Text.Contains([Traps_Computers.Tags], "Grafton",Comparer.OrdinalIgnoreCase) then "Group Shared Services" 
-else if Text.Contains([Traps_Computers.Tags], "IKH",Comparer.OrdinalIgnoreCase) then "IKH" 
-else if Text.Contains([Traps_Computers.Tags], "WOODIES",Comparer.OrdinalIgnoreCase) then "Woodies" 
-else if Text.Contains([Traps_Computers.Tags], "MFP",Comparer.OrdinalIgnoreCase) then "MFP" 
-else if Text.Contains([Traps_Computers.Tags], "Macblair",Comparer.OrdinalIgnoreCase) then "Macblair" 
-else if Text.Contains([Traps_Computers.Tags], "Polvo",Comparer.OrdinalIgnoreCase) then "Polvo" 
-else if Text.Contains([Traps_Computers.Tags], "TGLynes",Comparer.OrdinalIgnoreCase) then "TG Lynes" 
-else if Text.Contains([Traps_Computers.Tags], "Selco",Comparer.OrdinalIgnoreCase) then "Selco" 
-else if Text.Contains([Traps_Computers.Tags], "Stairbox",Comparer.OrdinalIgnoreCase) then "Stairbox"
-else if Text.Contains([Traps_Computers.Tags], "SalvadorEscoda",Comparer.OrdinalIgnoreCase) then "Salvador Escoda"
-else if Text.Contains([Traps_Computers.Tags], "Wooden Windows", Comparer.OrdinalIgnoreCase) then "Stairbox"
-else "None"),
-    #"Allocate the device to a BU using the Domain field" = Table.AddColumn(#"Allocate the device to a BU using the XDR Tags", "BU_XDR_Domain", 
-/* allocate the device to a BU using the AD_Computers.Domain field */
-each if [BU_XDR_Tags] <> "None" then [BU_XDR_Tags] 
-else if [AD_Computers.Domain] = null then "None" 
-else if Text.Contains([AD_Computers.Domain], "polvo") then "Polvo" 
-else if Text.Contains([AD_Computers.Domain], "woodies") then "Woodies" 
-else if Text.Contains([AD_Computers.Domain], "woerden") then "Isero" 
-else if Text.Contains([AD_Computers.Domain], "graftonho") then "Grafton Head Office" 
-else if Text.Contains([AD_Computers.Domain], "GMGB") then "TG Lynes" 
-else if Text.Contains([AD_Computers.Domain], "chadwicks") then "Chadwicks" 
-else if Text.Contains([AD_Computers.Domain], "GDC") then "Leyland SDM" 
-else if Text.Contains([AD_Computers.Domain], "LEYLAND") then "Leyland SDM" 
-else if Text.Contains([AD_Computers.Domain], "leyland") then "Leyland SDM" 
-else if Text.Contains([AD_Computers.Domain], "POLVO") then "Polvo" 
-else if Text.Contains([AD_Computers.Domain], "Selco") then "Selco" 
-else if Text.Contains([AD_Computers.Domain], "buildbase") then "GMGB" 
-else if Text.Contains([AD_Computers.Domain], "HuwsGray") then "GMGB" 
-else if Text.Contains([AD_Computers.Domain], "cbp") then "Chadwicks" 
-else if Text.Contains([AD_Computers.Domain], "cpi") then "CPI" 
-else if Text.Contains([AD_Computers.Domain], "gdc") then "Leyland SDM" 
-else if Text.Contains([AD_Computers.Domain], "gmroi") then "Chadwicks" 
-else if Text.Contains([AD_Computers.Domain], "grafman") then "CPI" 
-else if Text.Contains([AD_Computers.Domain], "IKH") then "IKH"
-else if Text.Contains([AD_Computers.Domain], "gmni") then "Macblair"
-else if Text.Contains([AD_Computers.Domain], "SalvadorEscoda") then "Salvador Escoda"
-else "None"),
-    #"Allocate the device to a BU using the XDR Domain field" = Table.AddColumn(#"Allocate the device to a BU using the Domain field", "BU_Machine_Name", 
-/* allocate the device to a BU using the domain filed from XDR(Traps) */
-each if [BU_XDR_Domain] <> "None" then [BU_XDR_Domain] 
-else if Text.StartsWith([CleanName], "GDC") then "Leyland SDM" 
-else if Text.StartsWith([CleanName], "LSDM") then "Leyland SDM" 
-else if Text.StartsWith([CleanName], "GMGB") then "Huws Gray" 
-else if Text.StartsWith([CleanName], "GMROI") then "Chadwicks" 
-else if Text.StartsWith([CleanName], "FLB") then "Frontline" 
-else if Text.StartsWith([CleanName], "TALTIL") then "Woodies" 
-else if Text.StartsWith([CleanName], "KARDEX") then "Isero" 
-else if Text.StartsWith([CleanName], "CG-") then "Chadwicks" 
-else if Text.StartsWith([CleanName], "GRAF-") then "Group Shared Services" 
-else if Text.StartsWith([CleanName], "BBG-") then "TG Lynes" 
-else if Text.StartsWith([CleanName], "WDS-") then "Woodies" 
-else if Text.StartsWith([CleanName], "WOODIES") then "Woodies" 
-else if Text.StartsWith([CleanName], "MFP-") then "MFP" 
-else if Text.StartsWith([CleanName], "MB-") then " Macblair"
-else "None"),
-    #"This sets Business Unit to the value held in the transform above." = Table.AddColumn(#"Allocate the device to a BU using the XDR Domain field", "Business Unit",
- each if [BU_Machine_Name] <> "None" then [BU_Machine_Name] else "Unallocated"),
-    #"Changed Type" = Table.TransformColumnTypes(#"This sets Business Unit to the value held in the transform above.",{{"EntraJoined.Enabled", type logical}}),
-    #"Identify Device Status (Enabled/Disabled)" = Table.AddColumn(#"Changed Type", "Device Status", 
-/* Identify the AD Status of a device (Enabled/Disabled/Not in AD) */
-each if [AD_Computers.Enabled] = true then "Enabled" 
-else if [EntraJoined.Enabled] = true then "Enabled"
-else if [AD_Computers.Enabled] = false then "Disabled" 
-else if [EntraJoined.Enabled] = false then "Disabled"
-else "Not in AD"),
-    #"Identify Operating System from Snow, AD or XDR (traps)" = Table.AddColumn(#"Identify Device Status (Enabled/Disabled)", "OS", 
-each if [xdr_host_inventory.OS Caption] <> null then [xdr_host_inventory.OS Caption] 
-else if [AD_Computers.OperatingSystem] <> null then [AD_Computers.OperatingSystem] 
-else if [Traps_Computers.OS Name] <> null then [Traps_Computers.OS Name] 
-else "Unknown"),
-    #"Identify OS Type (Client/Server)" = Table.AddColumn(#"Identify Operating System from Snow, AD or XDR (traps)", "Type", 
-/* Identify the OS type (Server, Client) from the OS name) */
-each if Text.Contains([OS], "Server") then "Server" 
-else if Text.Contains([OS], "Windows XP") then "Client" 
-else if Text.Contains([OS], "Windows 7") then "Client" 
-else if Text.Contains([OS], "Vista") then "Client" 
-else if Text.Contains([OS], "Windows 8") then "Client" 
-else if Text.Contains([OS], "Windows 10") then "Client" 
-else if Text.Contains([OS], "Windows 11") then "Client"
-else if Text.Contains([OS], "Mac") then "Client" 
-else if Text.Contains([OS], "VMware") then "Virtual Host" 
-else if Text.Contains([OS], "Windows Embedded") then "Thin Client" 
-else if Text.Contains([OS], "mac") then "Client" 
-else if [Traps_Computers.Endpoint Type] <> null then [Traps_Computers.Endpoint Type]  
-else "Undefined"),
-    #"Capitalized Each Word" = Table.TransformColumns(#"Identify OS Type (Client/Server)",{{"Type", Text.Proper, type text}}),
-    #"Replaced Value1" = Table.ReplaceValue(#"Capitalized Each Word","WORKSTATION","Client",Replacer.ReplaceText,{"Type"}),
-    #"Reordered Columns" = Table.ReorderColumns(#"Replaced Value1",{"CleanName", "Source.Name", "AD_Computers.OperatingSystem", "AD_Computers.Enabled", "AD_Computers.LastLogonDate", "AD_Computers.Domain", "AD_Computers.Business", "AD_Computers.Password", "Traps_Computers.AD", "Traps_Computers.CVE-2020-2020", "Traps_Computers.CVE-2020-2049", "Traps_Computers.Domain", "Traps_Computers.Endpoint Type", "Traps_Computers.IP Address", "Traps_Computers.OS Name", "Traps_Computers.Tags", "Traps_Computers.Traps Version", "Traps_Computers.User", "Traps_Computers.W10_Support_End", "Traps_Computers.W10Build", "Traps_Computers.Windows10SupportDates.Version Details", "EntraJoined.CleanName", "EntraJoined.Device ID", "EntraJoined.OS Version", "EntraJoined.Device Enrollment Type", "EntraJoined.Business", "EntraJoined.Operating System", "EntraJoined.Enabled", "EntraJoined.Device Name", "EntraJoined.PasswordExpirationDate", "EntraJoined.LastLogonDate", "EntraJoined.Password", "Exclusions.Comment", "Exclusions.ExcludeIllumio", "Exclusions.ExcludeLAPS", "Exclusions.ExcludeSnow", "Exclusions.ExcludeTraps", "xdr_host_inventory.OS Caption", "BU_AD", "BU_ADSource", "Entra_Business", "BU_XDR_Tags", "BU_XDR_Domain", "BU_Machine_Name", "Business Unit", "Device Status", "OS", "Type", "Traps_Computers.Status"}),
-    #"Identify Traps Status" = Table.AddColumn(#"Reordered Columns", "Traps Status", // this transform get the traps status
-each if Text.Upper([Exclusions.ExcludeTraps]) = "EXCLUDE" then "Excluded" // this checks the list of exclusions
-else if Text.Upper([Traps_Computers.Status]) = "DISCONNECTED" then "Active" 
-else if Text.Upper([Traps_Computers.Status]) = "CONNECTION_LOST" then "Connection Lost" 
-else if Text.Upper([Traps_Computers.Status]) = "UNINSTALLED" then "Uninstalled" 
-else if Text.Upper([Traps_Computers.Status]) = "VDI_PENDING_LOGIN" then "Active"
-else if Text.Upper([Traps_Computers.Status]) = "CONNECTED" then "Active"
-else "Not installed"),
-    #"Identify LAPS Status" = Table.AddColumn(#"Identify Traps Status", "LAPS Status", 
-each if [AD_Computers.Password] = "Password Found" then "Compliant" 
-else if [EntraJoined.Password] = "Password Found" then "Compliant"
-else if [Type] = "Virtual Host" then "Excluded" 
-else if not Text.Contains([OS], "Windows", Comparer.OrdinalIgnoreCase) then "Excluded"
-else if Text.Upper([Exclusions.ExcludeLAPS]) = "EXCLUDE" then "Excluded" 
-else "Not compliant"),
-    #"Replaced Value" = Table.ReplaceValue(#"Identify LAPS Status","Microsoft ","",Replacer.ReplaceText,{"OS"}),
-    #"Changed Type2" = Table.TransformColumnTypes(#"Replaced Value",{{"Traps_Computers.W10_Support_End", type datetime}}),
-    #"Identify if the OS is currently supported" = Table.AddColumn(#"Changed Type2", "Supported_OS", 
-each if Text.Contains([CleanName],  "UAT1001") then true 
-else if Text.Contains([OS], "Windows 7") then false 
-else if Text.Contains([OS], "Server 2008 R2") then false 
-else if Text.Contains([OS], "Windows Server 2003") then false 
-else if Text.Contains([OS], "Windows XP") then false 
-else if Text.Contains([OS], "Windows?7") then false 
-else if Text.Contains([OS], "Server® 2008") then false
-else if Text.Contains([OS], "Server 2012") then false 
-else if Text.Contains([OS], "Server 2016") then false 
-else if Text.Contains([OS], "Windows 11") then true
-else if Text.Contains([OS], "LTSC") then true 
-else if Text.Contains([OS], "LTSB") then true 
-else if Text.Contains([OS], "Windows Embedded Standard") then true  
-else if [OS] = "" then "Unknown" 
-else if Text.Contains([OS], "Windows 10") and [Traps_Computers.W10_Support_End] = null then "Unknown" 
-else if Text.Contains([OS], "Windows 10") and [Traps_Computers.W10_Support_End] < DateTime.LocalNow() then false 
-else true),
-    #"Identify OS Family" = Table.AddColumn(#"Identify if the OS is currently supported", "OS_Family", 
-each if [CleanName] = "UAT1008" then "Windows Embedded" 
-else if Text.Contains([OS], "Windows 7") then "Windows 7" 
-else if Text.Contains([OS], "Server 2008") then "Windows Server 2008" 
-else if Text.Contains([OS], "Windows Server 2003") then "Windows Server 2003" 
-else if Text.Contains([OS], "Windows XP") then "Windows XP" 
-else if Text.Contains([OS], "Windows?7") then "Windows 7" 
-else if Text.Contains([OS], "Server® 2008") then "Windows Server 2008" 
-else if Text.Contains([OS], "Windows 10") then "Windows 10" 
-else if Text.Contains([OS], "Windows Server 2012") then "Windows Server 2012" 
-else if Text.Contains([OS], "Windows Server 2016") then "Windows Server 2016"
-else if Text.Contains([OS], "Windows Server 2019") then "Windows Server 2019" 
-else if Text.Contains([OS], "Windows Server 2022") then "Windows Server 2022" 
-else if Text.Contains([OS], "Embedded") then "Windows Embedded" 
-else if Text.Contains([OS], "Windows 8") then "Windows 8" 
-else if Text.Contains([OS], "Ubuntu") then "Linux"
-else if Text.Contains([OS], "Debian") then "Linux"
-else if Text.Contains([OS], "RHEL") then "Linux"
-else if Text.Contains([OS], "Oracle") then "Linux"
-else if Text.Contains([OS], "SLES") then "Linux"
-else if Text.Contains([OS], "Windows 11") then "Windows 11"
-else "Other"),
-    #"Identify if the device is ""Of Concern"" i.e. not compliant" = Table.AddColumn(#"Identify OS Family", "Concern", 
-each if [Traps Status] <> "Active" then true 
-else if [LAPS Status] = "Not compliant" then true 
-else if [Supported_OS] = false then true 
-else false),
-    #"Merge Illumio Workloader export" = Table.NestedJoin(#"Identify if the device is ""Of Concern"" i.e. not compliant", {"CleanName"}, Illumio_Workloads, {"CleanName"}, "workloader-wkld-export", JoinKind.LeftOuter),
-    #"Expanded workloader-wkld-export" = Table.ExpandTableColumn(#"Merge Illumio Workloader export", "workloader-wkld-export", {"enforcement", "agent_status"}, {"enforcement", "agent_status"}),
-    #"Renamed Columns1" = Table.RenameColumns(#"Expanded workloader-wkld-export",{{"agent_status", "illumio_agent_status"}}),
-    #"Removed Duplicates2" = Table.Distinct(#"Renamed Columns1", {"CleanName"}),
-    #"Identify Illumio Status" = Table.AddColumn(#"Removed Duplicates2", "Illumio Status", each if [illumio_agent_status] = "active" then "Installed" 
-// check the exclusion file
-else if [illumio_agent_status] = null and Text.Upper([Exclusions.ExcludeIllumio]) = "EXCLUDE" then "Excluded"
-// the lines below exclude Chadwicks and Polvo citrix servers - some of these change dynamically as required.
-else if [illumio_agent_status] = null and Text.Contains([CleanName],"CG-AZ-CTX",Comparer.OrdinalIgnoreCase)  then "Excluded" 
-else if [illumio_agent_status] = null and Text.Contains([CleanName],"SRVXAPROD",Comparer.OrdinalIgnoreCase)  then "Excluded" 
-else if [illumio_agent_status] = null and Text.Contains([CleanName],"sel-a-desktop",Comparer.OrdinalIgnoreCase)  then "Excluded" 
-// if  none of the above match assume that it is not installed and should be.
-else if [illumio_agent_status] = null and Text.Contains([OS_Family],"Server",Comparer.OrdinalIgnoreCase) then "Not Installed"
-else if [illumio_agent_status] = null and Text.Contains([OS_Family],"Linux",Comparer.OrdinalIgnoreCase) then "Not Installed"
-// if  none of the above match assume that it is not required
-else "Not Required"),
-    #"Merged Tenable Agents" = Table.NestedJoin(#"Identify Illumio Status", {"CleanName"}, Tenable_Agents, {"name"}, "Tenable_Agents", JoinKind.LeftOuter),
-    #"Expanded Tenable_Agents" = Table.ExpandTableColumn(#"Merged Tenable Agents", "Tenable_Agents", {"Agent Compliance", "Agent Groups", "Agent State", "id", "last_connect", "last_scanned", "status"}, {"Tenable_Agents.Agent Compliance", "Tenable_Agents.Agent Groups", "Tenable_Agents.Agent State", "Tenable_Agents.id", "Tenable_Agents.last_connect", "Tenable_Agents.last_scanned", "Tenable_Agents.status"}),
-    #"Sort rows to keep the most recent agent entry" = Table.Buffer(Table.Sort(#"Expanded Tenable_Agents",{{"Tenable_Agents.last_connect", Order.Descending}}))
-// This is wrapped in Table.Buffer because powerBI is a dick and thinks it knows betetr than its human coder//
-// without this, it will do the remove duplicate step BEFORE it does the sort and it leaves the oldest record not the newest //
-,
-    #"Remove Older entries" = Table.Distinct(#"Sort rows to keep the most recent agent entry", {"CleanName"}),
-    #"Replace null values (Agent Compliance)" = Table.ReplaceValue(#"Remove Older entries",null,"Not Compliant",Replacer.ReplaceValue,{"Tenable_Agents.Agent Compliance"}),
-    #"Replace null values (Agent State)" = Table.ReplaceValue(#"Replace null values (Agent Compliance)",null,"Not Installed",Replacer.ReplaceValue,{"Tenable_Agents.Agent State"}),
-    #"Replace null values (last_connect)" = Table.ReplaceValue(#"Replace null values (Agent State)",null,0,Replacer.ReplaceValue,{"Tenable_Agents.last_connect"}),
-    #"Replace null values (last_scanned)" = Table.ReplaceValue(#"Replace null values (last_connect)",null,0,Replacer.ReplaceValue,{"Tenable_Agents.last_scanned"}),
-    #"Changed Type (epoch dates to Int64)" = Table.TransformColumnTypes(#"Replace null values (last_scanned)",{{"Tenable_Agents.last_connect", Int64.Type}, {"Tenable_Agents.last_scanned", Int64.Type}}),
-    #"Calc Date from last_connect epoch" = Table.AddColumn(#"Changed Type (epoch dates to Int64)", "LastConnectDate", each #datetimezone(1970,1,1,0,0,0,0,0) + #duration(0,0,0,[Tenable_Agents.last_connect])),
-    #"Calc date from last_scan epoch" = Table.AddColumn(#"Calc Date from last_connect epoch", "LastScanDate", each #datetimezone(1970,1,1,0,0,0,0,0) + #duration(0,0,0,[Tenable_Agents.last_scanned])),
-    #"Changed Type (Business Unit)" = Table.TransformColumnTypes(#"Calc date from last_scan epoch",{{"Business Unit", type text}}),
-    #"Reorder Columns" = Table.ReorderColumns(#"Changed Type (Business Unit)", List.Sort( Table.ColumnNames(#"Changed Type (Business Unit)"), Order.Ascending ) )
+    // One timestamp per refresh instead of per-row DateTime.LocalNow() (F14)
+    RefreshedAt = DateTime.LocalNow(),
 
+    // =========================================================================
+    // Device spine - one row per CleanName (proposal 5.1, fixes F8 + F11).
+    // A two-column keep-list replaces the old 100-name drop-list: immune to
+    // upstream renames (MissingField.Error) and to new columns leaking in.
+    // =========================================================================
+    Source = Table.Combine({AD_Computers, Traps_Computers, EntraJoined}),
+    Spine = Table.SelectColumns(
+        Source,
+        {"CleanName", "Source.Name"},
+        MissingField.UseNull
+    ),
+    CleanRows = Table.SelectRows(
+        Spine,
+        each [CleanName] <> null and [CleanName] <> ""
+    ),
+    Devices = Table.Distinct(CleanRows, {"CleanName"}),
+
+    // =========================================================================
+    // Deterministic lookups (proposal 5.2, fixes F4 + F12).
+    // Each lookup is narrow, sorted, buffered and deduped to exactly one row
+    // per CleanName, so the LeftOuter joins below cannot fan out and the
+    // four post-join Table.Distinct steps of the old code are gone.
+    // The sort IS the keep-priority; Table.Buffer stops the engine folding
+    // Table.Distinct ahead of Table.Sort - the same discipline the old
+    // Tenable merge used (old lines 946-950).
+    // =========================================================================
+
+    // AD: prefer an enabled account, then the most recent logon.
+    AD_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    AD_Computers,
+                    {"CleanName", "OperatingSystem", "Enabled", "LastLogonDate",
+                     "Domain", "Business", "Password"}
+                ),
+                {{"Enabled", Order.Descending}, {"LastLogonDate", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // XDR: newest record wins. NB "Last Seen" is typed text in
+    // Traps_Computers, so this is a lexicographic sort - only correct if the
+    // export is ISO "yyyy-MM-dd...". If it is not, convert to datetime
+    // before sorting (proposal 5.2 note).
+    XDR_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    Traps_Computers,
+                    {"CleanName", "Last Seen", "AD", "CVE-2020-2020",
+                     "CVE-2020-2049", "Domain", "Endpoint Type", "IP Address",
+                     "OS Name", "Status", "Tags", "Traps Version", "User",
+                     "W10_Support_End", "W10Build",
+                     "Windows10SupportDates.Version Details"}
+                ),
+                {{"Last Seen", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // Entra: most recent logon wins.
+    Entra_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    EntraJoined,
+                    {"CleanName", "Device ID", "OS Version",
+                     "Device Enrollment Type", "Business", "Operating System",
+                     "Enabled", "Device Name", "PasswordExpirationDate",
+                     "LastLogonDate", "Password"}
+                ),
+                {{"LastLogonDate", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // Exclusions: no natural priority - alphabetical Key is deterministic.
+    // Replace with a business rule if one exists.
+    Exclusions_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    Exclusions,
+                    {"CleanName", "Key", "Comment", "Exclude from Illumio",
+                     "ExcludeLAPS", "ExcludeSnow", "ExcludeTraps"}
+                ),
+                {{"Key", Order.Ascending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // Host inventory: no known duplicate CleanNames; distinct for safety.
+    Inventory_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.SelectColumns(xdr_host_inventory, {"CleanName", "OS Caption"}),
+            {"CleanName"}
+        )
+    ),
+
+    // Illumio: newest heartbeat wins (source is already 1-row-per-Key).
+    Illumio_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    Illumio_Workloads,
+                    {"CleanName", "enforcement", "agent_status",
+                     "last_heartbeat_on"}
+                ),
+                {{"last_heartbeat_on", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // Tenable: newest last_connect wins - exactly what the old merge did.
+    // Join key: the old query joined spine.CleanName to Tenable_Agents' raw
+    // "name" (the hostname after Tenable_Agents' domain split, original
+    // case). Tenable_Agents' own CleanName is the UPPER of the FULL name
+    // from BEFORE that split, so joining on it would miss every agent whose
+    // name carries a domain suffix. JoinName reproduces the old key,
+    // uppercased so the case-sensitive join also matches lowercase
+    // hostnames.
+    Tenable_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.AddColumn(
+                    Table.SelectColumns(
+                        Tenable_Agents,
+                        {"name", "Agent Compliance", "Agent Groups",
+                         "Agent State", "id", "last_connect", "last_scanned",
+                         "status"}
+                    ),
+                    "JoinName",
+                    each Text.Upper([name]),
+                    type text
+                ),
+                {{"last_connect", Order.Descending}}
+            ),
+            {"JoinName"}
+        )
+    ),
+
+    // =========================================================================
+    // Merge the lookups in the original order (proposal 5.2).
+    // No post-join Table.Distinct steps: the right-hand tables are already
+    // one row per CleanName, so the joins cannot fan out.
+    // =========================================================================
+    JoinedAD = Table.ExpandTableColumn(
+        Table.NestedJoin(
+            Devices, {"CleanName"}, AD_Lookup, {"CleanName"},
+            "AD_Computers", JoinKind.LeftOuter
+        ),
+        "AD_Computers",
+        {"OperatingSystem", "Enabled", "LastLogonDate", "Domain", "Business",
+         "Password"},
+        {"AD_Computers.OperatingSystem", "AD_Computers.Enabled",
+         "AD_Computers.LastLogonDate", "AD_Computers.Domain",
+         "AD_Computers.Business", "AD_Computers.Password"}
+    ),
+    JoinedXDR = Table.ExpandTableColumn(
+        Table.NestedJoin(
+            JoinedAD, {"CleanName"}, XDR_Lookup, {"CleanName"},
+            "Traps_Computers", JoinKind.LeftOuter
+        ),
+        "Traps_Computers",
+        {"AD", "CVE-2020-2020", "CVE-2020-2049", "Domain", "Endpoint Type",
+         "IP Address", "OS Name", "Status", "Tags", "Traps Version", "User",
+         "W10_Support_End", "W10Build", "Windows10SupportDates.Version Details"},
+        {"Traps_Computers.AD", "Traps_Computers.CVE-2020-2020",
+         "Traps_Computers.CVE-2020-2049", "Traps_Computers.Domain",
+         "Traps_Computers.Endpoint Type", "Traps_Computers.IP Address",
+         "Traps_Computers.OS Name", "Traps_Computers.Status",
+         "Traps_Computers.Tags", "Traps_Computers.Traps Version",
+         "Traps_Computers.User", "Traps_Computers.W10_Support_End",
+         "Traps_Computers.W10Build",
+         "Traps_Computers.Windows10SupportDates.Version Details"}
+    ),
+    JoinedEntra = Table.ExpandTableColumn(
+        Table.NestedJoin(
+            JoinedXDR, {"CleanName"}, Entra_Lookup, {"CleanName"},
+            "EntraJoined", JoinKind.LeftOuter
+        ),
+        "EntraJoined",
+        {"CleanName", "Device ID", "OS Version", "Device Enrollment Type",
+         "Business", "Operating System", "Enabled", "Device Name",
+         "PasswordExpirationDate", "LastLogonDate", "Password"},
+        {"EntraJoined.CleanName", "EntraJoined.Device ID",
+         "EntraJoined.OS Version", "EntraJoined.Device Enrollment Type",
+         "EntraJoined.Business", "EntraJoined.Operating System",
+         "EntraJoined.Enabled", "EntraJoined.Device Name",
+         "EntraJoined.PasswordExpirationDate", "EntraJoined.LastLogonDate",
+         "EntraJoined.Password"}
+    ),
+    JoinedExclusions = Table.ExpandTableColumn(
+        Table.NestedJoin(
+            JoinedEntra, {"CleanName"}, Exclusions_Lookup, {"CleanName"},
+            "Exclusions", JoinKind.LeftOuter
+        ),
+        "Exclusions",
+        {"Comment", "Exclude from Illumio", "ExcludeLAPS", "ExcludeSnow",
+         "ExcludeTraps"},
+        {"Exclusions.Comment", "Exclusions.Exclude from Illumio",
+         "Exclusions.ExcludeLAPS", "Exclusions.ExcludeSnow",
+         "Exclusions.ExcludeTraps"}
+    ),
+    RenamedExclusionColumn = Table.RenameColumns(
+        JoinedExclusions,
+        {{"Exclusions.Exclude from Illumio", "Exclusions.ExcludeIllumio"}}
+    ),
+    JoinedInventory = Table.ExpandTableColumn(
+        Table.NestedJoin(
+            RenamedExclusionColumn, {"CleanName"}, Inventory_Lookup, {"CleanName"},
+            "xdr_host_inventory", JoinKind.LeftOuter
+        ),
+        "xdr_host_inventory",
+        {"OS Caption"},
+        {"xdr_host_inventory.OS Caption"}
+    ),
+    JoinedIllumio = Table.ExpandTableColumn(
+        Table.NestedJoin(
+            JoinedInventory, {"CleanName"}, Illumio_Lookup, {"CleanName"},
+            "workloader-wkld-export", JoinKind.LeftOuter
+        ),
+        "workloader-wkld-export",
+        {"enforcement", "agent_status"},
+        {"enforcement", "agent_status"}
+    ),
+    RenamedIllumioColumns = Table.RenameColumns(
+        JoinedIllumio,
+        {{"agent_status", "illumio_agent_status"}}
+    ),
+    JoinedTenable = Table.ExpandTableColumn(
+        Table.NestedJoin(
+            RenamedIllumioColumns, {"CleanName"}, Tenable_Lookup, {"JoinName"},
+            "Tenable_Agents", JoinKind.LeftOuter
+        ),
+        "Tenable_Agents",
+        {"Agent Compliance", "Agent Groups", "Agent State", "id",
+         "last_connect", "last_scanned", "status"},
+        {"Tenable_Agents.Agent Compliance", "Tenable_Agents.Agent Groups",
+         "Tenable_Agents.Agent State", "Tenable_Agents.id",
+         "Tenable_Agents.last_connect", "Tenable_Agents.last_scanned",
+         "Tenable_Agents.status"}
+    ),
+
+    // =========================================================================
+    // Helpers (proposal 5.4 / 5.5)
+    // =========================================================================
+
+    // Traps Status (old lines 866-873) - logic unchanged, extracted so the
+    // rule is greppable and reusable.
+    fnTrapsStatus = (status as nullable text, excluded as nullable text) as text =>
+        if Text.Upper(excluded ?? "") = "EXCLUDE" then "Excluded"
+        else if Text.Upper(status ?? "") = "DISCONNECTED" then "Active"
+        else if Text.Upper(status ?? "") = "CONNECTION_LOST" then "Connection Lost"
+        else if Text.Upper(status ?? "") = "UNINSTALLED" then "Uninstalled"
+        else if Text.Upper(status ?? "") = "VDI_PENDING_LOGIN" then "Active"
+        else if Text.Upper(status ?? "") = "CONNECTED" then "Active"
+        else "Not installed",
+
+    // OS "Type" (old lines 848-864). Fixes F1: the old WORKSTATION->Client
+    // replace never fired (Text.Proper had already title-cased the value),
+    // so the mapping is now a case-insensitive branch in the chain and the
+    // Text.Proper + ReplaceValue steps are gone. Fixes F5: the separate
+    // "Mac"/"mac" branches are merged into one case-insensitive branch.
+    fnOSType = (os as nullable text, xdrEndpointType as nullable text) as text =>
+        if Text.Contains(os ?? "", "Server", Comparer.OrdinalIgnoreCase) then "Server"
+        else if Text.Contains(os ?? "", "Windows XP", Comparer.OrdinalIgnoreCase) then "Client"
+        else if Text.Contains(os ?? "", "Windows 7", Comparer.OrdinalIgnoreCase) then "Client"
+        else if Text.Contains(os ?? "", "Vista", Comparer.OrdinalIgnoreCase) then "Client"
+        else if Text.Contains(os ?? "", "Windows 8", Comparer.OrdinalIgnoreCase) then "Client"
+        else if Text.Contains(os ?? "", "Windows 10", Comparer.OrdinalIgnoreCase) then "Client"
+        else if Text.Contains(os ?? "", "Windows 11", Comparer.OrdinalIgnoreCase) then "Client"
+        else if Text.Contains(os ?? "", "Mac", Comparer.OrdinalIgnoreCase) then "Client"
+        else if Text.Contains(os ?? "", "VMware", Comparer.OrdinalIgnoreCase) then "Virtual Host"
+        else if Text.Contains(os ?? "", "Windows Embedded", Comparer.OrdinalIgnoreCase) then "Thin Client"
+        else if Text.Upper(xdrEndpointType ?? "") = "WORKSTATION" then "Client"
+        else if xdrEndpointType <> null then xdrEndpointType
+        else "Undefined",
+
+    // Supported_OS (old lines 883-900) - now consistently text (F6).
+    // RefreshedAt is hoisted once per refresh (F14).
+    // The UAT1001 device override stays in code (F10 deferral: moving it to
+    // the Exclusions sheet requires editing the exclusions workbook, which
+    // is not part of this PR).
+    fnSupportedOS = (os as nullable text, cleanName as nullable text,
+                     w10SupportEnd as nullable datetime) as text =>
+        if Text.Contains(cleanName ?? "", "UAT1001") then "Supported"
+        else if Text.Contains(os ?? "", "Windows 7") then "Unsupported"
+        else if Text.Contains(os ?? "", "Server 2008 R2") then "Unsupported"
+        else if Text.Contains(os ?? "", "Windows Server 2003") then "Unsupported"
+        else if Text.Contains(os ?? "", "Windows XP") then "Unsupported"
+        else if Text.Contains(os ?? "", "Windows?7") then "Unsupported"
+        else if Text.Contains(os ?? "", "Server® 2008") then "Unsupported"
+        else if Text.Contains(os ?? "", "Server 2012") then "Unsupported"
+        else if Text.Contains(os ?? "", "Server 2016") then "Unsupported"
+        else if Text.Contains(os ?? "", "Windows 11") then "Supported"
+        else if Text.Contains(os ?? "", "LTSC") then "Supported"
+        else if Text.Contains(os ?? "", "LTSB") then "Supported"
+        else if Text.Contains(os ?? "", "Windows Embedded Standard") then "Supported"
+        else if os = "" then "Unknown"
+        else if Text.Contains(os ?? "", "Windows 10") and w10SupportEnd = null then "Unknown"
+        else if Text.Contains(os ?? "", "Windows 10") and w10SupportEnd < RefreshedAt then "Unsupported"
+        else "Supported",
+
+    // Epoch seconds (UTC) -> datetimezone; null stays null (F7). The old
+    // code replaced null with 0, producing 1970-01-01 sentinel dates.
+    fnFromEpochUtc = (seconds as nullable number) as nullable datetimezone =>
+        if seconds = null then null
+        else #datetimezone(1970, 1, 1, 0, 0, 0, 0, 0) + #duration(0, 0, 0, seconds),
+
+    // =========================================================================
+    // Business Unit (proposal 5.3, fixes F2 + F5 + F16).
+    // Pattern lists replace ~70 if/else branches. LIST ORDER = PRIORITY,
+    // mirroring the original waterfall exactly: AD business -> Entra
+    // business -> XDR tags -> AD domain -> machine-name prefix.
+    // Entry shape: { {pattern, pattern, ...}, result } - the first entry
+    // where any pattern matches wins; matching is case-insensitive. Same
+    // idiom as the BusinessMap in Illumio_Workloads.
+    // The six BU_* columns are kept so the output schema is unchanged
+    // (proposal F17: dropping them needs a .pbix visual check first).
+    // =========================================================================
+
+    // Stage 4 - XDR tags (old lines 771-787; the "WOODIES" duplicate-case
+    // branch is dropped now that matching is case-insensitive)
+    TagPatterns = {
+        {{"chadwicks"},      "Chadwicks"},
+        {{"cpi"},            "CPI"},
+        {{"leyland"},        "Leyland SDM"},
+        {{"grafho"},         "Grafton Head Office"},
+        {{"woodies"},        "Woodies"},
+        {{"isero"},          "Isero"},
+        {{"grafton"},        "Group Shared Services"},
+        {{"ikh"},            "IKH"},
+        {{"mfp"},            "MFP"},
+        {{"macblair"},       "Macblair"},
+        {{"polvo"},          "Polvo"},
+        {{"tglynes"},        "TG Lynes"},
+        {{"selco"},          "Selco"},
+        {{"stairbox"},       "Stairbox"},
+        {{"salvadorescoda"}, "Salvador Escoda"},
+        {{"wooden windows"}, "Stairbox"}
+    },
+
+    // Stage 5 - AD domain (old lines 793-813; duplicated-case branches
+    // dropped now that matching is case-insensitive - fixes F5)
+    DomainPatterns = {
+        {{"polvo"},          "Polvo"},
+        {{"woodies"},        "Woodies"},
+        {{"woerden"},        "Isero"},
+        {{"graftonho"},      "Grafton Head Office"},
+        {{"gmgb"},           "TG Lynes"},
+        {{"chadwicks"},      "Chadwicks"},
+        {{"gdc"},            "Leyland SDM"},
+        {{"leyland"},        "Leyland SDM"},
+        {{"selco"},          "Selco"},
+        {{"buildbase"},      "GMGB"},
+        {{"huwsgray"},       "GMGB"},
+        {{"cbp"},            "Chadwicks"},
+        {{"cpi"},            "CPI"},
+        {{"gmroi"},          "Chadwicks"},
+        {{"grafman"},        "CPI"},
+        {{"ikh"},            "IKH"},
+        {{"gmni"},           "Macblair"},
+        {{"salvadorescoda"}, "Salvador Escoda"}
+    },
+
+    // Stage 6 - machine-name prefixes (old lines 818-832;
+    // " Macblair" leading-space typo fixed to "Macblair" - F2)
+    NamePrefixes = {
+        {{"GDC"},     "Leyland SDM"},
+        {{"LSDM"},    "Leyland SDM"},
+        {{"GMGB"},    "Huws Gray"},
+        {{"GMROI"},   "Chadwicks"},
+        {{"FLB"},     "Frontline"},
+        {{"TALTIL"},  "Woodies"},
+        {{"KARDEX"},  "Isero"},
+        {{"CG-"},     "Chadwicks"},
+        {{"GRAF-"},   "Group Shared Services"},
+        {{"BBG-"},    "TG Lynes"},
+        {{"WDS-"},    "Woodies"},
+        {{"WOODIES"}, "Woodies"},
+        {{"MFP-"},    "MFP"},
+        {{"MB-"},     "Macblair"}
+    },
+
+    // Stage 3 - EntraJoined.Business (old lines 755-767): exact-match
+    // whitelist; 11 of the 13 old branches were identity mappings (F16).
+    EntraBusinessMap = [
+        Chadwicks      = "Chadwicks",
+        CPI            = "CPI",
+        #"Head Office" = "Grafton Head Office",
+        IKH            = "IKH",
+        Isero          = "Isero",
+        #"Leyland SDM" = "Leyland SDM",
+        Macblair       = "Macblair",
+        MFP            = "MFP",
+        Polvo          = "Polvo",
+        Selco          = "Selco",
+        #"TG Lynes"    = "TG Lynes",
+        Woodies        = "Woodies"
+    ],
+
+    // First matching entry wins (list order = priority); returns null when
+    // nothing matches or the value is null.
+    fnMatchBU = (patterns as list, value as nullable text) as nullable text =>
+        let
+            hit = List.First(
+                List.Select(
+                    patterns,
+                    (p) =>
+                        value <> null
+                        and List.AnyTrue(
+                            List.Transform(
+                                p{0},
+                                (tag) =>
+                                    Text.Contains(
+                                        value, tag, Comparer.OrdinalIgnoreCase
+                                    )
+                            )
+                        )
+                ),
+                null
+            )
+        in
+            if hit = null then null else hit{1},
+
+    fnMatchPrefix = (patterns as list, value as nullable text) as nullable text =>
+        let
+            hit = List.First(
+                List.Select(
+                    patterns,
+                    (p) =>
+                        value <> null
+                        and List.AnyTrue(
+                            List.Transform(
+                                p{0},
+                                (prefix) =>
+                                    Text.StartsWith(
+                                        value, prefix, Comparer.OrdinalIgnoreCase
+                                    )
+                            )
+                        )
+                ),
+                null
+            )
+        in
+            if hit = null then null else hit{1},
+
+    // Stage 1 - AD business (old lines 740-742)
+    #"Allocate the device to a BU (AD)" = Table.AddColumn(
+        JoinedTenable,
+        "BU_AD",
+        each
+            if [AD_Computers.Business] <> null
+            then [AD_Computers.Business]
+            else "None",
+        type text
+    ),
+
+    // Stage 2 - source file (old lines 743-751). The five source-file
+    // branches were unreachable dead code (F3): in the combined spine,
+    // Source.Name is only ever null (AD rows), "XDR Endpoints -
+    // Group_v7.csv" (Traps rows) or "EntraJoined_v7.csv" (Entra rows).
+    // Deleted; the stage now simply carries BU_AD forward.
+    #"Allocate the device to a BU using the input source" = Table.AddColumn(
+        #"Allocate the device to a BU (AD)",
+        "BU_ADSource",
+        each [BU_AD],
+        type text
+    ),
+
+    // Stage 3 - Entra business (old lines 752-767)
+    #"Allocate the device to a BU using the Entra business column" = Table.AddColumn(
+        #"Allocate the device to a BU using the input source",
+        "Entra_Business",
+        each
+            if [BU_ADSource] <> "None" then [BU_ADSource]
+            else if [EntraJoined.Business] = null then "None"
+            else Record.FieldOrDefault(EntraBusinessMap, [EntraJoined.Business], "None"),
+        type text
+    ),
+
+    // Stage 4 - XDR tags (old lines 768-788)
+    #"Allocate the device to a BU using the XDR Tags" = Table.AddColumn(
+        #"Allocate the device to a BU using the Entra business column",
+        "BU_XDR_Tags",
+        each
+            if [Entra_Business] <> "None" then [Entra_Business]
+            else fnMatchBU(TagPatterns, [Traps_Computers.Tags]) ?? "None",
+        type text
+    ),
+
+    // Stage 5 - AD domain (old lines 789-814)
+    #"Allocate the device to a BU using the Domain field" = Table.AddColumn(
+        #"Allocate the device to a BU using the XDR Tags",
+        "BU_XDR_Domain",
+        each
+            if [BU_XDR_Tags] <> "None" then [BU_XDR_Tags]
+            else fnMatchBU(DomainPatterns, [AD_Computers.Domain]) ?? "None",
+        type text
+    ),
+
+    // Stage 6 - machine name (old lines 815-832)
+    #"Allocate the device to a BU using the machine name" = Table.AddColumn(
+        #"Allocate the device to a BU using the Domain field",
+        "BU_Machine_Name",
+        each
+            if [BU_XDR_Domain] <> "None" then [BU_XDR_Domain]
+            else fnMatchPrefix(NamePrefixes, [CleanName]) ?? "None",
+        type text
+    ),
+
+    // Final BU (old lines 833-834)
+    #"This sets Business Unit to the value held in the transform above." = Table.AddColumn(
+        #"Allocate the device to a BU using the machine name",
+        "Business Unit",
+        each
+            if [BU_Machine_Name] <> "None"
+            then [BU_Machine_Name]
+            else "Unallocated",
+        type text
+    ),
+
+    // Device Status (old lines 836-842) - logic unchanged. The old re-type
+    // of EntraJoined.Enabled to logical was redundant (EntraJoined already
+    // types it logical) and is dropped.
+    #"Identify Device Status (Enabled/Disabled)" = Table.AddColumn(
+        #"This sets Business Unit to the value held in the transform above.",
+        "Device Status",
+        each
+            if [AD_Computers.Enabled] = true then "Enabled"
+            else if [EntraJoined.Enabled] = true then "Enabled"
+            else if [AD_Computers.Enabled] = false then "Disabled"
+            else if [EntraJoined.Enabled] = false then "Disabled"
+            else "Not in AD",
+        type text
+    ),
+
+    // OS (old lines 843-847) - priority: host inventory, AD, XDR
+    #"Identify Operating System from Snow, AD or XDR (traps)" = Table.AddColumn(
+        #"Identify Device Status (Enabled/Disabled)",
+        "OS",
+        each
+            if [xdr_host_inventory.OS Caption] <> null then [xdr_host_inventory.OS Caption]
+            else if [AD_Computers.OperatingSystem] <> null then [AD_Computers.OperatingSystem]
+            else if [Traps_Computers.OS Name] <> null then [Traps_Computers.OS Name]
+            else "Unknown",
+        type text
+    ),
+
+    // "Type" (old lines 848-864) - via fnOSType (F1 + F5 fixes)
+    #"Identify OS Type (Client/Server)" = Table.AddColumn(
+        #"Identify Operating System from Snow, AD or XDR (traps)",
+        "Type",
+        each fnOSType([OS], [Traps_Computers.Endpoint Type]),
+        type text
+    ),
+
+    // Traps Status (old lines 866-873) - via fnTrapsStatus
+    #"Identify Traps Status" = Table.AddColumn(
+        #"Identify OS Type (Client/Server)",
+        "Traps Status",
+        each fnTrapsStatus([Traps_Computers.Status], [Exclusions.ExcludeTraps]),
+        type text
+    ),
+
+    // LAPS Status (old lines 874-880) - logic unchanged
+    #"Identify LAPS Status" = Table.AddColumn(
+        #"Identify Traps Status",
+        "LAPS Status",
+        each
+            if [AD_Computers.Password] = "Password Found" then "Compliant"
+            else if [EntraJoined.Password] = "Password Found" then "Compliant"
+            else if [Type] = "Virtual Host" then "Excluded"
+            else if not Text.Contains([OS], "Windows", Comparer.OrdinalIgnoreCase) then "Excluded"
+            else if Text.Upper([Exclusions.ExcludeLAPS]) = "EXCLUDE" then "Excluded"
+            else "Not compliant",
+        type text
+    ),
+
+    // Strip the "Microsoft " vendor prefix from OS (old line 881)
+    #"Replaced Value" = Table.ReplaceValue(
+        #"Identify LAPS Status",
+        "Microsoft ",
+        "",
+        Replacer.ReplaceText,
+        {"OS"}
+    ),
+
+    // W10 support end must be datetime for the Supported_OS comparison
+    // (old line 882)
+    #"Changed Type2" = Table.TransformColumnTypes(
+        #"Replaced Value",
+        {{"Traps_Computers.W10_Support_End", type datetime}}
+    ),
+
+    // Supported_OS (old lines 883-900) - text values now (F6)
+    #"Identify if the OS is currently supported" = Table.AddColumn(
+        #"Changed Type2",
+        "Supported_OS",
+        each fnSupportedOS([OS], [CleanName], [Traps_Computers.W10_Support_End]),
+        type text
+    ),
+
+    // OS_Family (old lines 901-922) - logic unchanged
+    #"Identify OS Family" = Table.AddColumn(
+        #"Identify if the OS is currently supported",
+        "OS_Family",
+        each
+            if [CleanName] = "UAT1008" then "Windows Embedded"
+            else if Text.Contains([OS], "Windows 7") then "Windows 7"
+            else if Text.Contains([OS], "Server 2008") then "Windows Server 2008"
+            else if Text.Contains([OS], "Windows Server 2003") then "Windows Server 2003"
+            else if Text.Contains([OS], "Windows XP") then "Windows XP"
+            else if Text.Contains([OS], "Windows?7") then "Windows 7"
+            else if Text.Contains([OS], "Server® 2008") then "Windows Server 2008"
+            else if Text.Contains([OS], "Windows 10") then "Windows 10"
+            else if Text.Contains([OS], "Windows Server 2012") then "Windows Server 2012"
+            else if Text.Contains([OS], "Windows Server 2016") then "Windows Server 2016"
+            else if Text.Contains([OS], "Windows Server 2019") then "Windows Server 2019"
+            else if Text.Contains([OS], "Windows Server 2022") then "Windows Server 2022"
+            else if Text.Contains([OS], "Embedded") then "Windows Embedded"
+            else if Text.Contains([OS], "Windows 8") then "Windows 8"
+            else if Text.Contains([OS], "Ubuntu") then "Linux"
+            else if Text.Contains([OS], "Debian") then "Linux"
+            else if Text.Contains([OS], "RHEL") then "Linux"
+            else if Text.Contains([OS], "Oracle") then "Linux"
+            else if Text.Contains([OS], "SLES") then "Linux"
+            else if Text.Contains([OS], "Windows 11") then "Windows 11"
+            else "Other",
+        type text
+    ),
+
+    // Concern (old lines 923-927) - Supported_OS comparison updated for the
+    // new text values (F6)
+    #"Identify if the device is ""Of Concern"" i.e. not compliant" = Table.AddColumn(
+        #"Identify OS Family",
+        "Concern",
+        each
+            if [Traps Status] <> "Active" then true
+            else if [LAPS Status] = "Not compliant" then true
+            else if [Supported_OS] = "Unsupported" then true
+            else false,
+        type logical
+    ),
+
+    // Illumio Status (old lines 932-943) - logic unchanged. The three
+    // device-specific overrides stay in code pending F10 (moving them to
+    // the Exclusions sheet requires editing that workbook, out of scope).
+    #"Identify Illumio Status" = Table.AddColumn(
+        #"Identify if the device is ""Of Concern"" i.e. not compliant",
+        "Illumio Status",
+        each
+            if [illumio_agent_status] = "active" then "Installed"
+            else if [illumio_agent_status] = null and Text.Upper([Exclusions.ExcludeIllumio]) = "EXCLUDE" then "Excluded"
+            else if [illumio_agent_status] = null and Text.Contains([CleanName], "CG-AZ-CTX", Comparer.OrdinalIgnoreCase) then "Excluded"
+            else if [illumio_agent_status] = null and Text.Contains([CleanName], "SRVXAPROD", Comparer.OrdinalIgnoreCase) then "Excluded"
+            else if [illumio_agent_status] = null and Text.Contains([CleanName], "sel-a-desktop", Comparer.OrdinalIgnoreCase) then "Excluded"
+            else if [illumio_agent_status] = null and Text.Contains([OS_Family], "Server", Comparer.OrdinalIgnoreCase) then "Not Installed"
+            else if [illumio_agent_status] = null and Text.Contains([OS_Family], "Linux", Comparer.OrdinalIgnoreCase) then "Not Installed"
+            else "Not Required",
+        type text
+    ),
+
+    // Tenable null handling (old lines 951-952) - kept for the two text
+    // status columns
+    #"Replace null values (Agent Compliance)" = Table.ReplaceValue(
+        #"Identify Illumio Status",
+        null,
+        "Not Compliant",
+        Replacer.ReplaceValue,
+        {"Tenable_Agents.Agent Compliance"}
+    ),
+    #"Replace null values (Agent State)" = Table.ReplaceValue(
+        #"Replace null values (Agent Compliance)",
+        null,
+        "Not Installed",
+        Replacer.ReplaceValue,
+        {"Tenable_Agents.Agent State"}
+    ),
+
+    // Epoch dates (old lines 953-957) - missing agents now yield null
+    // instead of 1970-01-01 sentinel dates (F7); the redundant Int64
+    // re-type is gone (Tenable_Agents already types these as Int64).
+    #"Calc Date from last_connect epoch" = Table.AddColumn(
+        #"Replace null values (Agent State)",
+        "LastConnectDate",
+        each fnFromEpochUtc([Tenable_Agents.last_connect]),
+        type nullable datetimezone
+    ),
+    #"Calc date from last_scan epoch" = Table.AddColumn(
+        #"Calc Date from last_connect epoch",
+        "LastScanDate",
+        each fnFromEpochUtc([Tenable_Agents.last_scanned]),
+        type nullable datetimezone
+    ),
+
+    // Final column order: alphabetical, as before (old line 959). This
+    // stays dynamic (uses the table's own column names) so it cannot break
+    // on schema drift. The old mid-query 47-column literal reorder (old
+    // line 865) is dropped - it was cosmetic and error-prone (F9).
+    #"Reorder Columns" = Table.ReorderColumns(
+        #"Calc date from last_scan epoch",
+        List.Sort(
+            Table.ColumnNames(#"Calc date from last_scan epoch"),
+            Order.Ascending
+        )
+    )
 in
     #"Reorder Columns"
 
