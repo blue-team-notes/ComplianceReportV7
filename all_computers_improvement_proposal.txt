@@ -1,0 +1,892 @@
+================================================================================
+PROPOSAL: Refactoring the All_Computers query (Power Query M)
+================================================================================
+Repo / file   : all_queries.pq
+Query reviewed : // All_Computers  (lines 721-962, ~240 lines)
+Anchored to   : commit 289c7bd, working tree clean at review time
+Prepared by   : Hermes review pass, 2026-11-29
+Scope         : All_Computers; short dependency notes for other agents at the
+                end (Section 8). NO FILES WERE CHANGED by this review.
+
+Caveats
+-------
+- All line numbers refer to all_queries.pq at commit 289c7bd. If other agents
+  have edited the file since, re-locate by step name instead of line number.
+- Snippets below follow M standard-library semantics and reuse idioms already
+  present in this repo (Illumio_Workloads / xdr_host_inventory / Tenable_Agents
+  use the same patterns). They have NOT been executed - there is no Power Query
+  engine in this environment. Validate in Power BI Desktop (Section 7).
+- I cannot see inside the .pbix, so I cannot verify which output columns the
+  report visuals consume. Treat column removals as "check Desktop first".
+
+
+--------------------------------------------------------------------------------
+1. EXECUTIVE SUMMARY
+--------------------------------------------------------------------------------
+All_Computers builds a one-row-per-device table by:
+  (a) stacking AD_Computers + Traps_Computers + EntraJoined,
+  (b) dropping ~100 combined columns back off,
+  (c) LEFT-joining the same three sources again - plus Exclusions,
+      xdr_host_inventory, Illumio_Workloads and Tenable_Agents -
+  (d) fanning rows out at every join, then collapsing them again with five
+      successive Table.Distinct calls whose surviving row is decided by
+      implicit row order, and
+  (e) deriving Business Unit via a six-stage if/else waterfall of roughly 70
+      branches (plus ~60 more branches for OS/Type/status columns).
+
+Problems found: 7 correctness issues (2 live bugs, 1 dead code block, 1
+non-determinism class), 4 robustness issues, 3 performance issues, and a
+maintainability backlog (BU knowledge duplicated in 4 places, generated step
+names, typos).
+
+Proposal in one paragraph: keep the overall join skeleton, but (1) build the
+device spine with a 2-column keep-list instead of a 100-column drop-list,
+(2) pre-dedupe each lookup source to exactly one row per CleanName using the
+sort -> Table.Buffer -> Table.Distinct discipline the Tenable merge already
+uses (lines 946-950), which deletes four of the five post-join Distincts and
+makes survivors deterministic, (3) replace the BU waterfall with a single
+coalesce over data-driven pattern tables (same BusinessMap idiom already used
+by Illumio_Workloads line 1465 and xdr_host_inventory line 1302), and (4) fix
+the small bugs. Expected effect: fewer full-table passes, deterministic
+output, ~150 fewer lines, and adding a new BU becomes a one-line data change
+instead of editing four queries.
+
+Nothing below changes report numbers - EXCEPT where the flagged bugs were
+already silently changing them (findings F1, F2, F5). Section 7 shows how to
+diff old vs new output before adopting anything.
+
+
+--------------------------------------------------------------------------------
+2. CURRENT STRUCTURE (step map, line numbers at 289c7bd)
+--------------------------------------------------------------------------------
+  723  Source                Table.Combine({AD_Computers, Traps_Computers,
+                                       EntraJoined})
+  724  Removed Columns       drop ~100 columns (keep CleanName, Source.Name)
+  725  Removed Blank Rows    drop rows where every field is null/""
+  726  Remove Duplicate Rows use CleanName       <- Distinct #1 (spine)
+  727-728  Merge/Expand AD_Computers        (LeftOuter, 6 cols)
+  729-730  Merge/Expand XDR_Computers       (LeftOuter, 14 cols)
+  731-732  Merge/Expand EntraJoined         (LeftOuter, 11 cols)
+  733-734  Merge/Expand Exclusions          (LeftOuter, 5 cols)
+  736  Remove Duplicate Rows Use CleanName  <- Distinct #2 (collapse fan-out)
+  737-738  Merge/Expand xdr_host_inventory  (LeftOuter, 1 col)
+  739  Removed Duplicates1                 <- Distinct #3 (collapse fan-out)
+  740-834  Six-stage BU waterfall:
+           BU_AD (742) -> BU_ADSource (745-751, by source file) ->
+           Entra_Business (752-767, 13 branches, 11 identity) ->
+           BU_XDR_Tags (768-788, 17 branches) ->
+           BU_XDR_Domain (789-814, 21 branches, case-sensitive) ->
+           BU_Machine_Name (815-832, 13 prefixes) -> Business Unit (833)
+  835-842  Device Status (Enabled/Disabled/Not in AD)
+  843-847  OS (Snow/AD/XDR priority)
+  848-864  Type (Server/Client/... + Text.Proper + WORKSTATION replace)
+  865  Reordered Columns (47-name literal)
+  866-873  Traps Status
+  874-880  LAPS Status
+  881-900  Supported_OS (returns true/false AND "Unknown" - mixed types)
+  901-922  OS_Family
+  923-927  Concern
+  928-931  Merge/Expand Illumio + Distinct #4
+  932-943  Illumio Status
+  944-950  Merge/Expand Tenable_Agents + sort/buffer + Distinct #5 (correct!)
+  951-957  Null replacements + epoch-to-date conversions
+  958-959  Type Business Unit + alphabetical ReorderColumns
+
+
+--------------------------------------------------------------------------------
+3. FINDINGS
+--------------------------------------------------------------------------------
+Priority legend: P1 = correctness, P2 = robustness, P3 = performance,
+P4 = maintainability.
+
+F1 (P1, live bug) - The WORKSTATION -> Client replacement never fires.
+    Line 863 applies Text.Proper to the Type column, so "WORKSTATION"
+    becomes "Workstation". Line 864 then does
+    Table.ReplaceValue(..., "WORKSTATION", "Client", Replacer.ReplaceText, ...)
+    which searches for the all-caps string and never matches it. The XDR
+    Endpoint Type values are already title-cased upstream anyway
+    (XDR Endpoint Details, line 1608). Net effect: devices whose OS string
+    misses the known patterns and whose XDR Endpoint Type is "Workstation"
+    are classified "Workstation" instead of "Client".
+    Fix: compare case-insensitively in the if-chain itself and delete both
+    the Text.Proper and ReplaceValue steps (snippet 5.4).
+
+F2 (P1, live bug) - Leading space in " Macblair".
+    Line 831: Text.StartsWith([CleanName], "MB-") then " Macblair" - note the
+    leading space. The final Business Unit value " Macblair" will not equal
+    "Macblair" in slicers, filters, or any downstream grouping.
+    Fix: "Macblair".
+
+F3 (P1, dead code) - The source-file BU branches are unreachable.
+    Lines 746-750 check [Source.Name] = "LeylandComputers.csv" etc. But in
+    the combined spine, Source.Name can only ever be:
+      - null for AD rows (AD_Computers drops the file Name column at
+        lines 569-570),
+      - the constant "XDR Endpoints - Group_v7.csv" for Traps rows
+        (XDR Endpoint Details line 1605),
+      - "EntraJoined_v7.csv" for Entra rows.
+    None of those equals LeylandComputers.csv / IseroComputerStats.csv /
+    Polvo_Computers.csv / IKH_Computers.csv / SE_Computers.csv, so all five
+    branches are dead - presumably leftovers from before AD_Computers gained
+    its Business column. Either delete them, or (if file-based attribution
+    is actually wanted) keep the file Name in AD_Computers as Source.Name.
+
+F4 (P1, non-determinism) - Post-join Table.Distinct keeps an arbitrary row.
+    A CleanName can legitimately appear in several source rows (the sources
+    dedupe on the business-qualified Key, not on CleanName). Each LeftOuter
+    join therefore fans rows out, and Distincts #2/#3/#4 (736/739/931) are
+    not preceded by any sort+buffer, so the surviving record depends on the
+    right table's incidental row order:
+      - AD_Computers ends sorted by Enabled desc (582) - lucky: enabled wins.
+      - Traps_Computers ends sorted by "Clean Tags" asc (714) - its earlier
+        "Last Seen desc" sort (622) was superseded, so the *alphabetically
+        first tag*, not the newest record, wins the fan-out.
+      - EntraJoined ends sorted by LastLogonDate desc (1847) - newest wins.
+    Only the Tenable merge (946-950) does it deliberately: sort ->
+    Table.Buffer -> Distinct, with comments explaining why. That is the
+    pattern to copy everywhere (snippet 5.2).
+
+F5 (P1, correctness) - Case-sensitive matching with duplicated-case branches.
+    BU_XDR_Domain (793-813) uses Text.Contains WITHOUT a comparer and
+    compensates by listing the same pattern in several cases: polvo/POLVO,
+    GDC/gdc, LEYLAND/leyland. A mixed-case domain ("Leyland...", "Polvo...")
+    still falls through to "None". Similarly the Type chain has "Mac" and
+    "mac" (857/860) but not "MAC". Fix: Comparer.OrdinalIgnoreCase + delete
+    the duplicate branches (snippet 5.3).
+
+F6 (P1) - Supported_OS mixes logical and text values.
+    Lines 883-900 return true / false / "Unknown" in one column. M
+    comparisons ([Supported_OS] = false at line 926) still work, but the
+    column loads as Any and behaves inconsistently in DAX. Standardise on
+    text ("Supported"/"Unsupported"/"Unknown") and update the two consumers
+    (line 926 Concern; any DAX measures).
+
+F7 (P2) - Missing Tenable agents get 1970-01-01 dates.
+    Lines 951-954 replace null last_connect/last_scanned with 0, then
+    956-957 turn them into epoch-zero dates. The "Not Installed" state is
+    already carried by Agent State; prefer null (snippet 5.5). Also: these
+    two dates are recomputed here as datetimezone even though
+    Tenable_Agents already exposes Last_Connect_Date / Last_Scan_Date as
+    datetime (lines 1702-1720) - two different representations of the same
+    instant end up in one model. Pick one.
+
+F8 (P2) - The 100-name RemoveColumns drop list is fragile.
+    Line 724: Table.RemoveColumns defaults to MissingField.Error, so one
+    renamed upstream column breaks the whole refresh; and a NEW upstream
+    column (not in the list) silently leaks into the spine. A keep-list of
+    two names is immune to both (snippet 5.1).
+
+F9 (P2) - Hard-coded ReorderColumns lists (865, 713) fail on schema drift.
+    Table.ReorderColumns also errors on a missing column; pass
+    MissingField.Ignore to degrade gracefully, or drop the reorder steps
+    (column order is cosmetic and the final step at 959 sorts alphabetically
+    anyway - which itself makes the model's column order change whenever
+    columns are added/renamed; make it explicit or remove it).
+
+F10 (P2) - Device-specific overrides hard-coded in query text.
+    UAT1001 (884), UAT1008 (902), CG-AZ-CTX / SRVXAPROD / sel-a-desktop
+    (936-938). The Exclusions sheet is already joined (line 733) and exists
+    precisely for this - move them there so ops can manage without editing M.
+
+F11 (P2, latent) - null CleanName can reach Text.StartsWith.
+    EntraJoined does not filter empty Device Name, and its LastLogonDate
+    nulls are pre-replaced with 1601 dates (1793-1794), so a row with a null
+    CleanName survives the blank-row test and would error at line 818
+    (Text.StartsWith(null, ...)). The spine rewrite filters CleanName
+    explicitly and removes this class of failure.
+
+F12 (P3) - Fan-out + five full-width Distinct passes.
+    Every merge multiplies rows, every Distinct re-scans the full-width
+    table. Pre-deduped 1-row-per-CleanName lookups remove the fan-out and
+    four of the five Distincts (snippet 5.2).
+
+F13 (P3) - Buffers should be narrow.
+    Traps_Computers buffers the whole ~80-column table at line 623 for the
+    sake of its Key-dedupe. Select the needed columns first, then sort /
+    buffer / dedupe (dependency note in Section 8).
+
+F14 (P3) - DateTime.LocalNow() evaluated per row.
+    Line 899 (and per-row inside Tenable_Agents). Hoist once per refresh:
+    RefreshedAt = DateTime.LocalNow().
+
+F15 (P4) - Business-unit knowledge exists in four places.
+    All_Computers BU_XDR_Tags (771-787) duplicates Traps_Computers
+    "Add Business Column" (597-612) and overlaps xdr_host_inventory
+    BusinessMap (1302) and Illumio_Workloads BusinessMap (1465). Same for
+    Domain_Admin (1018-1036) and Tenable_Agents "Add Business Column"
+    (1678-1695). Consolidate into one shared, unloaded query.
+
+F16 (P4) - The Entra_Business chain is 11 identity mappings out of 13
+    branches (755-767). A record lookup does the same in three lines.
+
+F17 (P4) - Six intermediate BU columns (BU_AD ... BU_Machine_Name) are
+    carried into the output as breadcrumbs. Keep Business Unit plus one
+    BU_Source column saying which stage won (the coalesce form yields that
+    almost for free), and drop the rest - after checking the .pbix visuals.
+
+F18 (P4) - Hygiene for a shared repo: generated step names ("Removed
+    Duplicates1/2", "Changed Type2"), typos ("usign", "buisness", "impotr",
+    "betetr", "rmeoves"), and the profane comment at 947-948. The comment's
+    technical content is valuable - Table.Buffer stops the engine folding
+    Distinct ahead of Sort - keep the WHY, rewrite the phrasing.
+
+F19 (P4) - Data inconsistencies to confirm with the report owner:
+      - "MacBlair" vs "Macblair": AD_Computers normalises to "Macblair"
+        (574) but Domain_Admin emits "MacBlair" (1021); the name-prefix
+        branch emits " Macblair" (F2).
+      - GMGB maps to "TG Lynes" via the domain patterns (797) and
+        xdr_host_inventory/Illumio BusinessMaps, but to "Huws Gray" via the
+        name prefix (820). Presumably one is wrong.
+      - "Mercaluz" exists in Traps_Computers (605) and the Illumio/
+        xdr BusinessMaps but is absent from every All_Computers stage.
+      - "Frontline" is reachable only via the FLB prefix (822).
+
+
+--------------------------------------------------------------------------------
+4. PROPOSED REFACTOR - OVERVIEW
+--------------------------------------------------------------------------------
+Keep the query's contract identical: one row per CleanName, same output
+columns, same value semantics (except the enumerated bug fixes). Four moves:
+
+  A. Build the spine with a keep-list (fixes F8, F11).
+  B. Deterministic, narrow, 1-row-per-CleanName lookup tables (fixes F4,
+     F12); delete the post-join Distincts.
+  C. Business Unit as data + one coalesce step (fixes F5, F15, F16, F17).
+  D. Small fixes: status helper functions, the WORKSTATION fix, epoch/null
+     handling (fixes F1, F2, F6, F7, F14).
+
+Presented as drop-in snippets below. They are written so each can be adopted
+independently - see the rollout order in Section 6.
+
+
+--------------------------------------------------------------------------------
+5. CODE SNIPPETS
+--------------------------------------------------------------------------------
+5.1 Spine: keep-list instead of 100-name drop-list
+----------------------------------------------------
+Replaces lines 723-726.
+
+    let
+        // One timestamp for the whole refresh (F14)
+        RefreshedAt = DateTime.LocalNow(),
+
+        // ---- Device spine: one row per CleanName, only what we need ----
+        Source = Table.Combine({AD_Computers, Traps_Computers, EntraJoined}),
+        Spine = Table.SelectColumns(
+            Source,
+            {"CleanName", "Source.Name"},
+            MissingField.UseNull      // immune to upstream schema drift (F8)
+        ),
+        CleanRows = Table.SelectRows(
+            Spine,
+            each [CleanName] <> null and [CleanName] <> ""   // also fixes F11
+        ),
+        Devices = Table.Distinct(CleanRows, {"CleanName"}),
+
+Semantics note: the old "Removed Blank Rows" test (725) kept rows whose
+CleanName was null but some other column wasn't; the explicit filter drops
+them. Those rows can never join to anything and currently only survive
+because EntraJoined pre-fills 1601 dates into null fields - dropping them is
+strictly safer. Distinct #1 (726) is otherwise unchanged.
+
+5.2 Deterministic lookups (the Tenable discipline, applied everywhere)
+------------------------------------------------------------------------
+Replaces the six merge/expand pairs (727-739, 928-931, 944-950) and deletes
+Distincts #2/#3/#4/#5 (736, 739, 931, 950). The sort IS the dedup priority;
+the Buffer stops the engine reordering Sort and Distinct - same trick, and
+same reason, as the existing Tenable step at 946-950.
+
+    // ---- Narrow, deterministic, 1-row-per-CleanName views of each source --
+
+    // AD: prefer an enabled account, then the most recent logon.
+    AD_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    AD_Computers,
+                    {"CleanName", "OperatingSystem", "Enabled", "LastLogonDate",
+                     "Domain", "Business", "Password"}
+                ),
+                {{"Enabled", Order.Descending}, {"LastLogonDate", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // XDR: newest record wins. NB "Last Seen" is typed text (Traps_Computers
+    // line 592) - lexicographic sort is only correct if the export is ISO
+    // "yyyy-MM-dd...". If it is not, convert to datetime before sorting.
+    XDR_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    Traps_Computers,
+                    {"CleanName", "Last Seen", "AD", "CVE-2020-2020",
+                     "CVE-2020-2049", "Domain", "Endpoint Type", "IP Address",
+                     "OS Name", "Status", "Tags", "Traps Version", "User",
+                     "W10_Support_End", "W10Build",
+                     "Windows10SupportDates.Version Details"}
+                ),
+                {{"Last Seen", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // Entra: most recent logon wins.
+    Entra_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    EntraJoined,
+                    {"CleanName", "Device ID", "OS Version",
+                     "Device Enrollment Type", "Business", "Operating System",
+                     "Enabled", "Device Name", "PasswordExpirationDate",
+                     "LastLogonDate", "Password"}
+                ),
+                {{"LastLogonDate", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // Exclusions: no natural priority - alphabetical Key is deterministic.
+    // Replace with a business rule if one exists.
+    Exclusions_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    Exclusions,
+                    {"CleanName", "Key", "Comment", "Exclude from Illumio",
+                     "ExcludeLAPS", "ExcludeSnow", "ExcludeTraps"}
+                ),
+                {{"Key", Order.Ascending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // Host inventory: no known duplicates, distinct for safety.
+    Inventory_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.SelectColumns(xdr_host_inventory, {"CleanName", "OS Caption"}),
+            {"CleanName"}
+        )
+    ),
+
+    // Illumio: Tenable_Agents-style - newest heartbeat wins (the source is
+    // already 1-row-per-Key after its own dedupe).
+    Illumio_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    Illumio_Workloads,
+                    {"CleanName", "enforcement", "agent_status",
+                     "last_heartbeat_on"}
+                ),
+                {{"last_heartbeat_on", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+    // Tenable: newest last_connect wins - exactly what lines 946-950 do today.
+    Tenable_Lookup = Table.Buffer(
+        Table.Distinct(
+            Table.Sort(
+                Table.SelectColumns(
+                    Tenable_Agents,
+                    {"CleanName", "Agent Compliance", "Agent Groups",
+                     "Agent State", "id", "last_connect", "last_scanned",
+                     "status"}
+                ),
+                {{"last_connect", Order.Descending}}
+            ),
+            {"CleanName"}
+        )
+    ),
+
+Because each right-hand table now has exactly one row per CleanName, the
+joins cannot fan out. Merge them in the same order as today, e.g.:
+
+    JoinedAD = Table.ExpandTableColumn(
+        Table.NestedJoin(Devices, {"CleanName"}, AD_Lookup, {"CleanName"},
+            "AD_Computers", JoinKind.LeftOuter),
+        "AD_Computers",
+        {"OperatingSystem", "Enabled", "LastLogonDate", "Domain", "Business",
+         "Password"},
+        {"AD_Computers.OperatingSystem", "AD_Computers.Enabled",
+         "AD_Computers.LastLogonDate", "AD_Computers.Domain",
+         "AD_Computers.Business", "AD_Computers.Password"}
+    ),
+
+    JoinedXDR = Table.ExpandTableColumn(
+        Table.NestedJoin(JoinedAD, {"CleanName"}, XDR_Lookup, {"CleanName"},
+            "Traps_Computers", JoinKind.LeftOuter),
+        "Traps_Computers",
+        {"AD", "CVE-2020-2020", "CVE-2020-2049", "Domain", "Endpoint Type",
+         "IP Address", "OS Name", "Status", "Tags", "Traps Version", "User",
+         "W10_Support_End", "W10Build", "Windows10SupportDates.Version Details"},
+        {"Traps_Computers." & each_ ... }
+    ),
+
+(Elided: write the new-name list the same way as the current lines 730/732/
+734/738/929/945 do - copy those literal lists verbatim. Repeat the pattern
+for Entra, Exclusions, xdr_host_inventory, Illumio, Tenable, then delete
+every post-join Distinct: lines 736, 739, 931 and 946-950.)
+
+5.3 Business Unit as data + one coalesce step
+----------------------------------------------
+Replaces the six AddColumn stages (740-834). The pattern-list idiom is
+copied from Illumio_Workloads (1465-1526) and xdr_host_inventory (1302).
+LIST ORDER = PRIORITY, exactly mirroring today's if/else order, so behavior
+is preserved (modulo the F5 case-insensitivity fix and the F2 typo fix).
+Duplicate-case branches from the original are dropped because matching is
+now case-insensitive.
+
+Ideally TagPatterns/DomainPatterns/NamePrefixes/EntraBusinessMap live in one
+new unloaded query (BU_Patterns) so Traps_Computers, Tenable_Agents,
+Domain_Admin and All_Computers share them (F15). Shown inline for review.
+
+    // ---- Shared BU mapping data -------------------------------------------
+    // First matching pattern wins; order preserved from the current code.
+
+    // Stage 4 - XDR tags (from lines 771-787; "WOODIES" duplicate dropped)
+    TagPatterns = {
+        {{"chadwicks"},          "Chadwicks"},
+        {{"cpi"},                "CPI"},
+        {{"leyland"},            "Leyland SDM"},
+        {{"grafho"},             "Grafton Head Office"},
+        {{"woodies"},            "Woodies"},
+        {{"isero"},              "Isero"},
+        {{"grafton"},            "Group Shared Services"},
+        {{"ikh"},                "IKH"},
+        {{"mfp"},                "MFP"},
+        {{"macblair"},           "Macblair"},
+        {{"polvo"},              "Polvo"},
+        {{"tglynes"},            "TG Lynes"},
+        {{"selco"},              "Selco"},
+        {{"stairbox"},           "Stairbox"},
+        {{"salvadorescoda"},     "Salvador Escoda"},
+        {{"wooden windows"},     "Stairbox"}
+    },
+
+    // Stage 5 - AD domain (from lines 793-813; case-duplicates dropped)
+    DomainPatterns = {
+        {{"polvo"},              "Polvo"},
+        {{"woodies"},            "Woodies"},
+        {{"woerden"},            "Isero"},
+        {{"graftonho"},          "Grafton Head Office"},
+        {{"gmgb"},               "TG Lynes"},
+        {{"chadwicks"},          "Chadwicks"},
+        {{"gdc"},                "Leyland SDM"},
+        {{"leyland"},            "Leyland SDM"},
+        {{"selco"},              "Selco"},
+        {{"buildbase"},          "GMGB"},
+        {{"huwsgray"},           "GMGB"},
+        {{"cbp"},                "Chadwicks"},
+        {{"cpi"},                "CPI"},
+        {{"gmroi"},              "Chadwicks"},
+        {{"grafman"},            "CPI"},
+        {{"ikh"},                "IKH"},
+        {{"gmni"},               "Macblair"},
+        {{"salvadorescoda"},     "Salvador Escoda"}
+    },
+
+    // Stage 6 - machine-name prefixes (from lines 818-831;
+    // " Macblair" leading-space typo fixed to "Macblair")
+    NamePrefixes = {
+        {{"GDC"},                "Leyland SDM"},
+        {{"LSDM"},               "Leyland SDM"},
+        {{"GMGB"},               "Huws Gray"},
+        {{"GMROI"},              "Chadwicks"},
+        {{"FLB"},                "Frontline"},
+        {{"TALTIL"},             "Woodies"},
+        {{"KARDEX"},             "Isero"},
+        {{"CG-"},                "Chadwicks"},
+        {{"GRAF-"},              "Group Shared Services"},
+        {{"BBG-"},               "TG Lynes"},
+        {{"WDS-"},               "Woodies"},
+        {{"WOODIES"},            "Woodies"},
+        {{"MFP-"},               "MFP"},
+        {{"MB-"},                "Macblair"}
+    },
+
+    // Stage 3 - EntraJoined.Business (from lines 755-767): 11 of 13 branches
+    // were identity mappings; only real remappings need entries, but the
+    // full list is kept so the whitelist semantics are explicit.
+    EntraBusinessMap = [
+        Chadwicks       = "Chadwicks",
+        CPI             = "CPI",
+        #"Head Office"  = "Grafton Head Office",
+        IKH             = "IKH",
+        Isero           = "Isero",
+        #"Leyland SDM"  = "Leyland SDM",
+        Macblair        = "Macblair",
+        MFP             = "MFP",
+        Polvo           = "Polvo",
+        Selco           = "Selco",
+        #"TG Lynes"     = "TG Lynes",
+        Woodies         = "Woodies"
+    ],
+
+    // Stage 2 - source file (from lines 746-750). NOTE F3: currently dead -
+    // Source.Name is null / "XDR Endpoints - Group_v7.csv" /
+    // "EntraJoined_v7.csv". Keep only if AD_Computers is changed to retain
+    // the file name as Source.Name; otherwise delete this record.
+    SourceNameMap = [
+        #"LeylandComputers.csv"    = "Leyland SDM",
+        #"IseroComputerStats.csv"  = "Isero",
+        #"Polvo_Computers.csv"     = "Polvo",
+        #"IKH_Computers.csv"       = "IKH",
+        #"SE_Computers.csv"        = "Salvador Escoda"
+    ],
+
+    // ---- Matchers ---------------------------------------------------------
+    fnMatchBU = (patterns as list, value as nullable text) as nullable text =>
+        let
+            hit = List.First(
+                List.Select(
+                    patterns,
+                    (p) => value <> null
+                       and Text.Contains(value, p{0}, Comparer.OrdinalIgnoreCase)
+                ),
+                null
+            )
+        in
+            if hit = null then null else hit{1},
+
+    fnMatchPrefix = (patterns as list, value as nullable text) as nullable text =>
+        let
+            hit = List.First(
+                List.Select(
+                    patterns,
+                    (p) => value <> null
+                       and Text.StartsWith(value, p{0}, Comparer.OrdinalIgnoreCase)
+                ),
+                null
+            )
+        in
+            if hit = null then null else hit{1},
+
+    // ---- One step instead of six ------------------------------------------
+    // Same waterfall and priority as today: AD -> source file -> Entra ->
+    // XDR tags -> AD domain -> machine name.
+    #"Add Business Unit" = Table.AddColumn(
+        JoinedTenable,                 // last merge from 5.2
+        "Business Unit",
+        each
+            let
+                candidates = {
+                    [AD_Computers.Business],
+                    Record.FieldOrDefault(SourceNameMap, [Source.Name] ?? "", null),
+                    Record.FieldOrDefault(EntraBusinessMap, [EntraJoined.Business] ?? "", null),
+                    fnMatchBU(TagPatterns, [Traps_Computers.Tags]),
+                    fnMatchBU(DomainPatterns, [AD_Computers.Domain]),
+                    fnMatchPrefix(NamePrefixes, [CleanName])
+                },
+                bu = List.First(List.RemoveNulls(candidates))
+            in
+                if bu = null then "Unallocated" else bu,
+        type text
+    ),
+
+Equivalence notes:
+  - Each old stage returned "None" when it could not decide; here that
+    becomes null, and List.RemoveNulls + List.First reproduces the "first
+    stage that decides, wins" behaviour exactly.
+  - The old stage 1 mapped a null AD Business to "None" and anything else
+    to itself; [AD_Computers.Business] does the same.
+  - The old final else was "Unallocated" (834) - preserved.
+  - Intentional behavior changes, all bug fixes: " Macblair" ->
+    "Macblair" (F2); case-insensitive domain/tag/prefix matching (F5), so
+    mixed-case values that used to fall through now resolve.
+
+Optional (F17): to keep a breadcrumb without six columns, return the winning
+stage too:
+
+    // variant: pairs of {stage, value}
+    picks = {
+        {"AD",           [AD_Computers.Business]},
+        {"Source file",  Record.FieldOrDefault(SourceNameMap, [Source.Name] ?? "", null)},
+        {"Entra",        Record.FieldOrDefault(EntraBusinessMap, [EntraJoined.Business] ?? "", null)},
+        {"XDR tags",     fnMatchBU(TagPatterns, [Traps_Computers.Tags])},
+        {"AD domain",    fnMatchBU(DomainPatterns, [AD_Computers.Domain])},
+        {"Machine name", fnMatchPrefix(NamePrefixes, [CleanName])}
+    },
+    hit = List.First(List.Select(picks, (p) => p{1} <> null), null)
+
+...then emit [Business Unit, BU_Source] from hit. Keep the old BU_* columns
+only if the .pbix visuals reference them - I cannot check that from here.
+
+5.4 Status logic as small named functions
+------------------------------------------
+Same values as today except the two bug fixes. Keeps each AddColumn step a
+one-liner and makes the rules greppable.
+
+    // Traps Status (from lines 866-873)
+    fnTrapsStatus = (status as nullable text, excluded as nullable text) as text =>
+        if Text.Upper(excluded ?? "") = "EXCLUDE"          then "Excluded"
+        else if Text.Upper(status ?? "") = "DISCONNECTED"      then "Active"
+        else if Text.Upper(status ?? "") = "CONNECTION_LOST"   then "Connection Lost"
+        else if Text.Upper(status ?? "") = "UNINSTALLED"       then "Uninstalled"
+        else if Text.Upper(status ?? "") = "VDI_PENDING_LOGIN" then "Active"
+        else if Text.Upper(status ?? "") = "CONNECTED"         then "Active"
+        else "Not installed",
+
+    // "Type" (from lines 848-864). Fixes F1: the WORKSTATION replace never
+    // fired because Text.Proper had already title-cased the value; it is now
+    // a case-insensitive branch in the chain. Text.Proper + ReplaceValue
+    // steps are deleted. Fixes F5: "Mac" branch is case-insensitive, so the
+    // separate "mac" branch is gone and "MAC" is also caught.
+    fnOSType = (os as text, xdrEndpointType as nullable text) as text =>
+        if Text.Contains(os, "Server", Comparer.OrdinalIgnoreCase)           then "Server"
+        else if Text.Contains(os, "Windows XP", Comparer.OrdinalIgnoreCase)  then "Client"
+        else if Text.Contains(os, "Windows 7", Comparer.OrdinalIgnoreCase)   then "Client"
+        else if Text.Contains(os, "Vista", Comparer.OrdinalIgnoreCase)       then "Client"
+        else if Text.Contains(os, "Windows 8", Comparer.OrdinalIgnoreCase)   then "Client"
+        else if Text.Contains(os, "Windows 10", Comparer.OrdinalIgnoreCase)  then "Client"
+        else if Text.Contains(os, "Windows 11", Comparer.OrdinalIgnoreCase)  then "Client"
+        else if Text.Contains(os, "Mac", Comparer.OrdinalIgnoreCase)         then "Client"
+        else if Text.Contains(os, "VMware", Comparer.OrdinalIgnoreCase)      then "Virtual Host"
+        else if Text.Contains(os, "Windows Embedded", Comparer.OrdinalIgnoreCase) then "Thin Client"
+        else if Text.Upper(xdrEndpointType ?? "") = "WORKSTATION"            then "Client"
+        else if xdrEndpointType <> null                                      then xdrEndpointType
+        else "Undefined",
+
+    // Supported_OS (from lines 883-900) - now consistently text (F6).
+    // Migration: update "Concern" line 926 to [Supported_OS] = "Unsupported"
+    // and update any DAX measures that test the old logical values.
+    fnSupportedOS = (os as text, cleanName as text,
+                     w10SupportEnd as nullable datetime) as text =>
+        if Text.Contains(cleanName, "UAT1001")                        then "Supported"
+        else if Text.Contains(os, "Windows 7")                        then "Unsupported"
+        else if Text.Contains(os, "Server 2008 R2")                   then "Unsupported"
+        else if Text.Contains(os, "Windows Server 2003")              then "Unsupported"
+        else if Text.Contains(os, "Windows XP")                       then "Unsupported"
+        else if Text.Contains(os, "Windows?7")                        then "Unsupported"
+        else if Text.Contains(os, "Server® 2008")                     then "Unsupported"
+        else if Text.Contains(os, "Server 2012")                      then "Unsupported"
+        else if Text.Contains(os, "Server 2016")                      then "Unsupported"
+        else if Text.Contains(os, "Windows 11")                       then "Supported"
+        else if Text.Contains(os, "LTSC")                             then "Supported"
+        else if Text.Contains(os, "LTSB")                             then "Supported"
+        else if Text.Contains(os, "Windows Embedded Standard")        then "Supported"
+        else if os = ""                                               then "Unknown"
+        else if Text.Contains(os, "Windows 10") and w10SupportEnd = null    then "Unknown"
+        else if Text.Contains(os, "Windows 10") and w10SupportEnd < RefreshedAt then "Unsupported"
+        else "Supported",
+
+    // (UAT1001 is a device override hard-coded in M - move it to the
+    // Exclusions sheet when convenient, see F10.)
+
+Usage stays a plain step each:
+
+    #"Add Traps Status" = Table.AddColumn(
+        PreviousStep, "Traps Status",
+        each fnTrapsStatus([Traps_Computers.Status], [Exclusions.ExcludeTraps]),
+        type text),
+
+5.5 Epoch dates and nulls
+-------------------------
+Replaces 951-957. Keep null as null instead of epoch zero (F7), and use one
+helper in one place rather than re-deriving dates that Tenable_Agents
+already exposes:
+
+    fnFromEpochUtc = (seconds as nullable number) as nullable datetime =>
+        if seconds = null then null
+        else #datetimezone(1970, 1, 1, 0, 0, 0, 0, 0) + #duration(0, 0, 0, seconds),
+
+    #"Add Tenable Dates" = Table.AddColumn(
+        ...,
+        "LastConnectDate",
+        each fnFromEpochUtc([Tenable_Agents.last_connect]),
+        type nullable datetime),
+
+Alternative (preferred if you want one representation model-wide): expand
+Tenable_Agents' existing Last_Connect_Date / Last_Scan_Date (datetime, typed
+at lines 1702-1720) and delete 951-957 outright - but then decide once
+whether the model wants datetime or datetimezone for these and use the same
+everywhere.
+
+5.6 Trivial one-line fixes (adopt even if nothing else is)
+----------------------------------------------------------
+  Line 831 : " Macblair"        -> "Macblair"
+  Line 864 : delete (dead, F1) after adding the WORKSTATION branch (5.4)
+  Line 865 : Table.ReorderColumns(..., MissingField.Ignore)
+  Line 899 : DateTime.LocalNow() -> RefreshedAt (hoisted once)
+  Line 947 : rewrite the comment, keep the WHY:
+             "Table.Buffer is required: without it the engine folds
+              Table.Distinct before Table.Sort, keeping the oldest instead
+              of the newest record per CleanName."
+  Line 959 : replace alphabetical reorder with an explicit list, or delete
+             the step (column order in the model is set in Desktop anyway)
+  746-750  : delete the five dead source-file branches (F3), or restore
+             Source.Name in AD_Computers if file-based BU attribution is
+             actually wanted
+
+
+--------------------------------------------------------------------------------
+6. SUGGESTED ROLLOUT ORDER (smallest risk first)
+--------------------------------------------------------------------------------
+  Step 1 (minutes)   : the one-liners in 5.6 - F1, F2, F8, F14, comment
+                       rewrite. Validate with the diff query in Section 7.
+  Step 2 (minutes)   : keep-list spine (5.1).
+  Step 3 (~1-2 h)    : deterministic lookups (5.2) + delete the four
+                       post-join Distincts. This is the change that alters
+                       WHICH record survives for multi-business CleanNames -
+                       run the diff and confirm every difference is the
+                       intended priority (enabled-first AD, newest XDR,
+                       newest Entra logon).
+  Step 4 (~2-4 h)    : BU waterfall refactor (5.3) and, if other agents
+                       agree, the shared BU_Patterns query so the four other
+                       BU-mapping sites converge on it.
+  Step 5 (optional)  : helper functions (5.4), epoch/null handling (5.5),
+                       reorder cleanup (5.6).
+
+Coordinate Steps 3-5 in this shared repo - another agent may be editing
+neighbouring queries (Tenable_Agents, Illumio_Workloads and EntraJoined
+already show a newer refactoring style, so somebody is active in here).
+
+
+--------------------------------------------------------------------------------
+7. VALIDATION PLAN (before adopting any step)
+--------------------------------------------------------------------------------
+Duplicate the query in Desktop as All_Computers_v2, apply the change there,
+and compare as SETS (row order legitimately changes). Do not load the
+comparison query:
+
+    // Compare_All_Computers  (debug query - "Enable load" OFF)
+    let
+        Old  = Table.Buffer(All_Computers),
+        New  = Table.Buffer(All_Computers_v2),
+        Cols = List.Intersect({Table.ColumnNames(Old), Table.ColumnNames(New)}),
+        Slim = (t as table) as table =>
+            Table.Distinct(Table.SelectColumns(t, Cols), Cols),
+        Hashed = (t as table) as table =>
+            Table.AddColumn(Slim(t), "RowHash", each
+                Text.Combine(
+                    List.Transform(
+                        Record.FieldValues(Record.SelectFields(_, Cols)),
+                        (v) => Text.From(v ?? "<null>")
+                    ),
+                    "|"
+                ),
+                type text),
+        OldH = Hashed(Old),
+        NewH = Hashed(New),
+        OnlyInOld = Table.NestedJoin(OldH, {"RowHash"}, NewH, {"RowHash"},
+                                     "New", JoinKind.LeftAnti),
+        OnlyInNew = Table.NestedJoin(OldH, {"RowHash"}, NewH, {"RowHash"},
+                                     "Old", JoinKind.RightAnti),
+        Result = [
+            RowsOld       = Table.RowCount(Old),
+            RowsNew       = Table.RowCount(New),
+            RowsOnlyInOld = Table.RowCount(OnlyInOld),
+            RowsOnlyInNew = Table.RowCount(OnlyInNew),
+            SampleOnlyInOld = Table.FirstN(Table.SelectColumns(OnlyInOld, Cols), 20),
+            SampleOnlyInNew = Table.FirstN(Table.SelectColumns(OnlyInNew, Cols), 20)
+        ]
+    in
+        Result
+
+Expected, i.e. NOT alarming:
+  - RowsOld = RowsNew exactly (one row per CleanName in both).
+  - Differences caused by the enumerated bug fixes: Type "Workstation"->
+    "Client" rows; " Macblair"->"Macblair"; devices whose BU now resolves
+    via case-insensitive domain/tag matching; different surviving record for
+    multi-business CleanNames after Step 3.
+Anything outside that list means the refactor changed semantics - investigate
+before adopting.
+
+
+--------------------------------------------------------------------------------
+8. DEPENDENCY NOTES FOR OTHER AGENTS (no changes made by me)
+--------------------------------------------------------------------------------
+These are outside All_Computers but directly affect it:
+
+  1. Illumio_Workloads, final step "Kept duplicates" (line 1572): groups by
+     Source.Name and inner-joins back to groups with Count > 1. Since the
+     query reads a single file, Source.Name is constant - so with 2+ rows the
+     filter keeps EVERYTHING (no-op), and with exactly 1 row it returns an
+     EMPTY table, silently blanking Illumio Status for the whole estate.
+     Looks like leftover debug code; the owning agent should confirm and
+     probably delete the step (All_Computers then gets all deduped rows).
+
+  2. Traps_Computers sorts by Last Seen desc (622) but then re-sorts by
+     CleanName (626) and Clean Tags (714). Harmless for its own Key-dedupe,
+     but it is the row order All_Computers inherits on CleanName fan-out -
+     today the alphabetically-first tag wins, not the newest record. See 5.2.
+     Also: the Table.Buffer at 623 buffers ~80 columns; move it after a
+     SelectColumns of just the needed fields (F13).
+
+  3. Tenable_Agents: "today_minus_30_days" and "last_connect_minus_1_day"
+     (1661-1662) are computed per row with DateTime.LocalNow(); the second
+     appears unused downstream. Hoist to one variable and delete the unused
+     column.
+
+  4. EntraJoined has a duplicated comment block (1797-1805) - leftover.
+
+  5. BU name spellings to standardise once, model-wide (F19): MacBlair vs
+     Macblair; GMGB -> "TG Lynes" (domain) vs "Huws Gray" (name prefix);
+     Mercaluz missing from All_Computers; Frontline reachable only via FLB.
+     A shared BU_Patterns query (5.3) is the natural place to fix all of
+     these once and for all.
+
+  6. BusinessShortCodes (1865-1871) is a compressed inline table - fine, but
+     it is a third place BU names live. If BU_Patterns is adopted, consider
+     whether the two should merge.
+
+
+--------------------------------------------------------------------------------
+END OF PROPOSAL
+--------------------------------------------------------------------------------
+Prepared as a review artifact only. all_queries.pq and every other file in
+this repository were left untouched (verified: git status clean at 289c7bd
+before writing this file; only this .txt was added).
+
+
+================================================================================
+9. SECURITY / SAFE TO SHARE WITH OTHER AGENTS  (added for the handoff)
+================================================================================
+The user flagged that this report will be shared with other agents, so the
+credential-safety question was checked explicitly against all_queries.pq.
+
+  9.1  No literal secrets in the file.
+      Scanned the whole file for passwords, tokens, API keys, Bearer strings,
+      personal e-mail addresses and personal names. Result: NO literal secrets.
+        - i.anderson / personal e-mail ............ 0 occurrences
+        - token / secret / bearer / api_key ....... 0 occurrences
+        - password values ......................... 0 (see 9.2)
+      The SharePoint URL "https://graftonplc.sharepoint.com/sites/
+      SecurityComplianceReporting" appears ~19 times. It is an internal
+      site/tenant identifier, not a secret; safe to include in the report,
+      but it should be hoisted to one parameter (F16).
+
+  9.2  Credential-LOOKALIKE strings are column names / status text, not secrets.
+      The grep hits that look sensitive are all upstream-export field names or
+      status values, not raw credential material:
+        - [AD_Computers.Password] = "Password Found"  (line 875) -> a STATUS
+          string the source sets to indicate the field was checked; not a hash.
+        - "Token Hash" / token_hash (Tenable/XDR export columns) -> a hash of
+          the token, not the token itself.
+        - "Password Age", "Password Expiry" -> metadata, not the credential.
+      Recommendation before sharing: confirm each BU export carries only
+      status/metadata. If any source file in the model holds RAW password or
+      token VALUES (not hashes/status), exclude that column from the shared
+      model with Table.SelectColumns on an explicit keep-list.
+
+  9.3  Share the report, not the data.
+      This .txt is the safe artefact to hand to other agents: it contains
+      structure, bug analysis and proposed M code, but no raw data and no
+      secrets. Do NOT also hand over the model's .pbix or the source
+      "Dynamic Files"/"Static Files" folders without first applying 9.2.
+
+  9.4  Source-listing hygiene (also a security/scope point).
+      19 legacy "Sample File (N)" queries each run a full-site
+      SharePoint.Files(".../SecurityComplianceReporting", [ApiVersion=15])
+      listing then filter to one file; the newer SP_V7_Files does ONE scoped
+      SharePoint.Contents of just "Shared Documents/Compliance Report V7" and
+      18 queries already use it ("Source = SP_V7_Files"). Migrating the
+      remaining 19 (F16) also means credentials/URL are managed in a single
+      place rather than 19 copies.
