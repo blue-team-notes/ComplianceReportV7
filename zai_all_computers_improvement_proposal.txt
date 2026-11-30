@@ -550,13 +550,23 @@ Domain_Admin and All_Computers share them (F15). Shown inline for review.
     ],
 
     // ---- Matchers ---------------------------------------------------------
+    // Entry shape is { patternList, result }: p{0} is a LIST of patterns, so
+    // the predicate must map over it (the Illumio_Workloads idiom) - a
+    // direct Text.Contains(value, p{0}) would be a type error.
     fnMatchBU = (patterns as list, value as nullable text) as nullable text =>
         let
             hit = List.First(
                 List.Select(
                     patterns,
-                    (p) => value <> null
-                       and Text.Contains(value, p{0}, Comparer.OrdinalIgnoreCase)
+                    (p) =>
+                        value <> null
+                        and List.AnyTrue(
+                            List.Transform(
+                                p{0},
+                                (tag) =>
+                                    Text.Contains(value, tag, Comparer.OrdinalIgnoreCase)
+                            )
+                        )
                 ),
                 null
             )
@@ -568,8 +578,15 @@ Domain_Admin and All_Computers share them (F15). Shown inline for review.
             hit = List.First(
                 List.Select(
                     patterns,
-                    (p) => value <> null
-                       and Text.StartsWith(value, p{0}, Comparer.OrdinalIgnoreCase)
+                    (p) =>
+                        value <> null
+                        and List.AnyTrue(
+                            List.Transform(
+                                p{0},
+                                (prefix) =>
+                                    Text.StartsWith(value, prefix, Comparer.OrdinalIgnoreCase)
+                            )
+                        )
                 ),
                 null
             )
@@ -700,7 +717,7 @@ Replaces 951-957. Keep null as null instead of epoch zero (F7), and use one
 helper in one place rather than re-deriving dates that Tenable_Agents
 already exposes:
 
-    fnFromEpochUtc = (seconds as nullable number) as nullable datetime =>
+    fnFromEpochUtc = (seconds as nullable number) as nullable datetimezone =>
         if seconds = null then null
         else #datetimezone(1970, 1, 1, 0, 0, 0, 0, 0) + #duration(0, 0, 0, seconds),
 
@@ -708,7 +725,7 @@ already exposes:
         ...,
         "LastConnectDate",
         each fnFromEpochUtc([Tenable_Agents.last_connect]),
-        type nullable datetime),
+        type nullable datetimezone),
 
 Alternative (preferred if you want one representation model-wide): expand
 Tenable_Agents' existing Last_Connect_Date / Last_Scan_Date (datetime, typed
@@ -843,6 +860,42 @@ These are outside All_Computers but directly affect it:
   6. BusinessShortCodes (1865-1871) is a compressed inline table - fine, but
      it is a third place BU names live. If BU_Patterns is adopted, consider
      whether the two should merge.
+
+
+--------------------------------------------------------------------------------
+9. IMPLEMENTATION CORRECTIONS (found while building the PR)
+--------------------------------------------------------------------------------
+While implementing this proposal on branch zai/all-computers-refactor,
+three defects in the proposal's own snippets were caught and corrected in
+the implementation. The snippets above have been fixed in this file to
+match; this section records them for anyone who read an earlier copy.
+
+  9.1  fnMatchBU / fnMatchPrefix predicate (5.3).
+       The drafted predicate called Text.Contains(value, p{0}) directly,
+       but p{0} is a LIST of patterns ({ patternList, result } entries) -
+       a runtime type error. Corrected to the Illumio_Workloads idiom:
+       List.AnyTrue(List.Transform(p{0}, (tag) => Text.Contains(...))).
+
+  9.2  fnFromEpochUtc return type (5.5).
+       The draft annotated the function "as nullable datetime" while
+       returning #datetimezone values - the as-cast would error. The
+       implementation (and this file) uses nullable datetimezone, matching
+       the old query's values.
+
+  9.3  Tenable join key (5.2).
+       5.2 drafted Tenable_Lookup joining on Tenable_Agents' CleanName.
+       But Tenable_Agents computes CleanName as Text.Upper of the FULL
+       agent name BEFORE its domain split (Tenable_Agents lines 1654 vs
+       1674-1677), while the old All_Computers joined on the post-split
+       "name" column. Joining on CleanName would silently drop every agent
+       whose name carries a domain suffix. The implementation joins on a
+       derived JoinName = Text.Upper([name]) - the split hostname,
+       uppercased so lowercase hostnames also match the case-sensitive
+       join.
+
+(Numbered 9 to follow Section 8; unrelated to the other agent's Section 9
+"SECURITY / SAFE TO SHARE" that lives only in the old shared file
+all_computers_improvement_proposal.txt.)
 
 
 --------------------------------------------------------------------------------
